@@ -31,6 +31,8 @@ final class MCPAuthToken {
 
     let directory: URL
     var fileURL: URL { directory.appendingPathComponent("mcp-token") }
+    /// A stored token file larger than this is treated as invalid.
+    nonisolated static let maxTokenFileSize = 4096
     private var cached: String?
 
     init(directory: URL) {
@@ -96,7 +98,9 @@ final class MCPAuthToken {
     private func readStoredToken() throws -> String? {
         guard Self.isTrustedDirectory(directory.path) else { return nil }
 
-        let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // O_NONBLOCK so a FIFO planted at this path can't block open(); fstat below
+        // then rejects anything that isn't a regular file.
+        let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
 
@@ -106,10 +110,12 @@ final class MCPAuthToken {
               info.st_uid == getuid(),
               (info.st_mode & 0o077) == 0 else { return nil }
 
+        // Read at most maxTokenFileSize + 1 bytes; a larger file is rejected, not truncated.
         var data = Data()
         var chunk = [UInt8](repeating: 0, count: 256)
-        while data.count < 4096 {
-            let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        while data.count <= Self.maxTokenFileSize {
+            let want = min(chunk.count, Self.maxTokenFileSize + 1 - data.count)
+            let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, want) }
             if n < 0 {
                 if errno == EINTR { continue }
                 return nil
@@ -117,6 +123,7 @@ final class MCPAuthToken {
             if n == 0 { break }
             data.append(contentsOf: chunk[0..<n])
         }
+        guard data.count <= Self.maxTokenFileSize else { return nil }
         let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty ? nil : token
     }

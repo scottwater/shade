@@ -87,6 +87,48 @@ private func mode(of path: String) -> mode_t {
         #expect((info.st_mode & S_IFMT) == S_IFREG)
     }
 
+    @Test func fifoAtTokenPathIsReplacedWithoutBlocking() throws {
+        let dir = makeTempDirectory()
+        let store = MCPAuthToken(directory: dir)
+        _ = try store.current()
+        unlink(store.fileURL.path)
+        #expect(mkfifo(store.fileURL.path, 0o600) == 0)
+        let token = try MCPAuthToken(directory: dir).current() // must not block
+        #expect(!token.isEmpty)
+        var info = stat()
+        lstat(store.fileURL.path, &info)
+        #expect((info.st_mode & S_IFMT) == S_IFREG)
+    }
+
+    private func writeOwnerOnly(_ contents: String, to url: URL) throws {
+        unlink(url.path)
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        #expect(fd >= 0)
+        let bytes = Array(contents.utf8)
+        _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+    }
+
+    @Test func oversizedTokenFileIsReplacedNotTruncated() throws {
+        let dir = makeTempDirectory()
+        let store = MCPAuthToken(directory: dir)
+        _ = try store.current()
+        let oversized = String(repeating: "a", count: MCPAuthToken.maxTokenFileSize + 1)
+        try writeOwnerOnly(oversized, to: store.fileURL)
+        let token = try MCPAuthToken(directory: dir).current()
+        #expect(token.count == 43)
+        #expect(!oversized.hasPrefix(token))
+    }
+
+    @Test func tokenFileAtSizeLimitIsAccepted() throws {
+        let dir = makeTempDirectory()
+        let store = MCPAuthToken(directory: dir)
+        _ = try store.current()
+        let atLimit = String(repeating: "b", count: MCPAuthToken.maxTokenFileSize)
+        try writeOwnerOnly(atLimit, to: store.fileURL)
+        #expect(try MCPAuthToken(directory: dir).current() == atLimit)
+    }
+
     @Test func symlinkedDirectoryIsNotTrusted() throws {
         let real = makeTempDirectory()
         try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true,
