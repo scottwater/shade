@@ -298,6 +298,27 @@ fi
 # place and restoring it if the swap fails.
 echo "==> Installing to $INSTALL_PATH..."
 INSTALL_DIR="$(dirname "$INSTALL_PATH")"
+
+# Only one --install may swap this destination at a time: if two interleave,
+# `mv` moves one bundle inside the other's and both report success. mkdir is
+# atomic, so the lock is a directory beside the target holding the owner's PID.
+INSTALL_LOCK="$INSTALL_DIR/.$APP_NAME.install.lock"
+if ! mkdir "$INSTALL_LOCK" 2>/dev/null; then
+    lock_pid="$(cat "$INSTALL_LOCK/pid" 2>/dev/null || true)"
+    if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
+        die "another install to $INSTALL_PATH is running (PID $lock_pid). Wait for it, then run again.
+The new build is ready at $APP_BUNDLE."
+    fi
+    die "an install lock exists at $INSTALL_LOCK${lock_pid:+ (left by PID $lock_pid, no longer running)}.
+If no other install is running, remove that directory and run again. The new build is ready at $APP_BUNDLE."
+fi
+echo "$$" > "$INSTALL_LOCK/pid"
+release_install_lock() {
+    rm -rf "$INSTALL_LOCK"
+}
+trap release_install_lock EXIT
+trap 'release_install_lock; exit 130' INT HUP TERM
+
 STAGE_DIR="$(mktemp -d "$INSTALL_DIR/.$APP_NAME.install.XXXXXX")" \
     || die "can't write to $INSTALL_DIR"
 STAGED="$STAGE_DIR/$APP_NAME.app"
@@ -322,18 +343,35 @@ restore_previous_install() {
     fi
     rm -rf "$STAGE_DIR"
 }
-trap restore_previous_install EXIT
-trap 'restore_previous_install; exit 130' INT HUP TERM
+trap 'restore_previous_install; release_install_lock' EXIT
+trap 'restore_previous_install; release_install_lock; exit 130' INT HUP TERM
 
 if [ -e "$INSTALL_PATH" ] && ! mv "$INSTALL_PATH" "$PREVIOUS"; then
     die "couldn't move the existing $INSTALL_PATH aside; it was left as it was"
 fi
-if ! mv "$STAGED" "$INSTALL_PATH"; then
+# If the target reappeared, mv would put the new app inside it rather than in its place.
+if [ -e "$INSTALL_PATH" ] || ! mv "$STAGED" "$INSTALL_PATH"; then
+    if [ -e "$INSTALL_PATH" ] && [ -e "$PREVIOUS" ]; then
+        trap release_install_lock EXIT
+        trap 'release_install_lock; exit 130' INT HUP TERM
+        die "something else created $INSTALL_PATH during the install, so the new app was not moved in.
+The previous app is kept at $PREVIOUS."
+    fi
     restore_previous_install || exit 1
     die "moving the new app into place failed; $INSTALL_PATH is as it was before"
 fi
+# Keep the previous app until the new one is really in place.
+if [ ! -x "$INSTALL_PATH/Contents/MacOS/$APP_NAME" ]; then
+    trap release_install_lock EXIT
+    trap 'release_install_lock; exit 130' INT HUP TERM
+    kept=""
+    [ -e "$PREVIOUS" ] && kept="
+The previous app is kept at $PREVIOUS."
+    die "$INSTALL_PATH has no Contents/MacOS/$APP_NAME after the move, so the install is incomplete.$kept"
+fi
 trap - EXIT INT HUP TERM
 rm -rf "$STAGE_DIR"
+release_install_lock
 
 echo "==> Installed and verified: $INSTALL_PATH"
 echo "Done."
