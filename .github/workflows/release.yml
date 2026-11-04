@@ -33,7 +33,6 @@ jobs:
           echo "has_signing=${{ secrets.CERTIFICATE_P12 != '' }}" >> "$GITHUB_OUTPUT"
           echo "has_notarize=${{ secrets.APPLE_ID != '' }}" >> "$GITHUB_OUTPUT"
           echo "has_sparkle=${{ secrets.SPARKLE_PRIVATE_KEY != '' }}" >> "$GITHUB_OUTPUT"
-          echo "has_tap=${{ secrets.HOMEBREW_TAP_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode 26.3
         run: sudo xcode-select -s /Applications/Xcode_26.3.app
@@ -175,6 +174,9 @@ jobs:
             --wait
           xcrun stapler staple "build/${{ env.APP_NAME }}.dmg"
 
+      # The Sparkle steps run only with a SPARKLE_PRIVATE_KEY secret, and the appcast
+      # points at this repository's releases (github.repository). The app reads it only
+      # once Info.plist names it as SUFeedURL (see "Fork identity and updates" in README).
       - name: Sign update with Sparkle
         if: steps.secrets.outputs.has_sparkle == 'true'
         env:
@@ -217,43 +219,6 @@ jobs:
           draft: false
           prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
 
-      - name: Update Homebrew cask
-        if: steps.secrets.outputs.has_tap == 'true' && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc')
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          SHA=$(shasum -a 256 "build/${{ env.APP_NAME }}.dmg" | awk '{print $1}')
-
-          git clone "https://x-access-token:${GH_TOKEN}@github.com/menemy/homebrew-macuake.git" /tmp/tap
-          cd /tmp/tap
-
-          python3 -c "
-          v, s = '$VERSION', '$SHA'
-          print(f'''cask \"macuake\" do
-            version \"{v}\"
-            sha256 \"{s}\"
-
-            url \"https://github.com/menemy/macuake/releases/download/v#{{version}}/Macuake.dmg\"
-            name \"Macuake\"
-            desc \"Drop-down Quake-style terminal for macOS powered by Ghostty\"
-            homepage \"https://macuake.com\"
-
-            depends_on macos: :sonoma
-
-            app \"Macuake.app\"
-
-            zap trash: [
-              \"~/Library/Preferences/com.scottw.macuake.plist\",
-              \"~/Library/Application Support/macuake\",
-            ]
-          end''')
-          " | sed 's/^          //' > Casks/macuake.rb
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/macuake.rb
-          if ! git diff --cached --quiet; then
-            git commit -m "Update macuake to $VERSION"
-            git push
-          fi
+      # No Homebrew cask step: upstream's step published to menemy/homebrew-macuake with
+      # upstream's download URL. A fork cask needs a fork-owned tap, this repository's
+      # release URL, and a cask name that doesn't collide with upstream's "macuake".
