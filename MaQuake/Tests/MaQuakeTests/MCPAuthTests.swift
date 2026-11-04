@@ -337,11 +337,47 @@ struct MCPHTTPServerAuthTests {
         let port = UInt16.random(in: 20000...29999)
         let store = MCPAuthToken(directory: makeTempDirectory())
         let control = ControlServer(windowController: WindowController(), socketPath: "/dev/null", startImmediately: false)
-        let server = MCPHTTPServer(controlServer: control, port: port, tokenStore: store, readTimeout: readTimeout)
-        server.start()
+        let board = ServerStatusBoard()
+        let server = MCPHTTPServer(controlServer: control, port: port, tokenStore: store, readTimeout: readTimeout,
+                                   statusBoard: board)
+        try server.start()
         defer { server.stop() }
         try await Task.sleep(for: .milliseconds(300)) // let the listeners become ready
+        #expect(server.status == .listening("127.0.0.1 and ::1 port \(port)"))
+        #expect(board.mcp == server.status)
         try await body(server, store, port)
+    }
+
+    @Test func failingTokenStoreReportsFailureAndOpensNoListener() async throws {
+        // The token directory's parent is a regular file, so the directory cannot be created.
+        let dir = makeTempDirectory()
+        let blocker = dir.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: blocker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: blocker)
+        defer { try? FileManager.default.removeItem(at: blocker) }
+
+        let board = ServerStatusBoard()
+        let control = ControlServer(windowController: WindowController(), socketPath: "/dev/null", startImmediately: false)
+        let server = MCPHTTPServer(controlServer: control, port: UInt16.random(in: 20000...29999),
+                                   tokenStore: MCPAuthToken(directory: dir), statusBoard: board)
+        #expect(throws: (any Error).self) { try server.start() }
+        guard case .failed(let reason) = server.status else {
+            Issue.record("expected a failed status, got \(server.status)")
+            return
+        }
+        #expect(reason.contains("MCP token"))
+        #expect(board.mcp == server.status)
+        #expect(!server.hasListeners)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!server.hasListeners)
+    }
+
+    @Test func stopReportsStopped() async throws {
+        try await withServer { server, _, _ in
+            server.stop()
+            #expect(server.status == .stopped)
+            #expect(!server.hasListeners)
+        }
     }
 
     @Test func requestsWithoutValidTokenAreRejected() async throws {

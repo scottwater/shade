@@ -258,6 +258,32 @@ struct APIAccessStateTests {
     }
 }
 
+// MARK: - Server status line
+
+@Suite struct ServerStatusTextTests {
+
+    @Test func disabledServer_showsNothing() {
+        #expect(ServerStatusText.line(enabled: false, status: .failed("boom")) == nil)
+        #expect(ServerStatusText.line(enabled: false, status: .stopped) == nil)
+    }
+
+    @Test func enabledButFailed_saysNotListeningAndWhy() {
+        let line = ServerStatusText.line(enabled: true, status: .failed("could not create the MCP token"))
+        #expect(line == "Enabled but not listening: could not create the MCP token")
+        #expect(ServerStatusText.isFailure(.failed("x")))
+    }
+
+    @Test func enabledAndListening_saysWhere() {
+        #expect(ServerStatusText.line(enabled: true, status: .listening("127.0.0.1 and ::1 port 19876"))
+                == "Listening on 127.0.0.1 and ::1 port 19876.")
+        #expect(!ServerStatusText.isFailure(.listening("x")))
+    }
+
+    @Test func enabledNotYetUp_saysStarting() {
+        #expect(ServerStatusText.line(enabled: true, status: .starting) == "Starting…")
+    }
+}
+
 // MARK: - GhosttyApp config path tests
 
 @MainActor

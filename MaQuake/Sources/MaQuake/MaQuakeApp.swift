@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var controlServer: ControlServer?
     private var mcpHTTPServer: MCPHTTPServer?
+    private var mcpStartFailed = false
     private var mcpDefaultsObserver: Any?
     private var debugWindow: DebugTerminalWindow?
 
@@ -95,15 +96,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Starts the MCP server when the user has opted in and stops it as soon as they opt out.
+    /// A start that fails leaves no server and a failed status in Settings. It is not retried
+    /// on every defaults change (this runs on all of them); switching MCP off and on retries.
     private func syncMCPServer() {
         let enabled = MCPAccess.isEnabled()
-        if enabled, mcpHTTPServer == nil, let cs = controlServer {
+        if enabled, mcpHTTPServer == nil, !mcpStartFailed, let cs = controlServer {
             let mcp = MCPHTTPServer(controlServer: cs)
-            mcp.start()
-            mcpHTTPServer = mcp
-        } else if !enabled, let mcp = mcpHTTPServer {
-            mcp.stop()
+            do {
+                try mcp.start()
+                mcpHTTPServer = mcp
+            } catch {
+                mcpStartFailed = true // the server logged the error and published the status
+            }
+        } else if !enabled {
+            mcpStartFailed = false
+            mcpHTTPServer?.stop()
             mcpHTTPServer = nil
+            ServerStatusBoard.shared.mcp = .stopped
         }
     }
 

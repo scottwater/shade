@@ -2,6 +2,9 @@ import Foundation
 import Network
 import AppKit
 import MCP
+import os.log
+
+private let log = OSLog(subsystem: "com.macuake", category: "MCPHTTPServer")
 
 /// Embeds an MCP HTTP server inside the running GUI app.
 /// Listens on 127.0.0.1:PORT and [::1]:PORT only, bridges HTTP to the MCP SDK's
@@ -19,6 +22,21 @@ final class MCPHTTPServer {
     private var wakeObserver: Any?
     private static let maxRestartAttempts = 5
     private var restartBudget = MCPListenerRestartBudget(maxAttempts: MCPHTTPServer.maxRestartAttempts)
+    private let statusBoard: ServerStatusBoard
+
+    /// Where each loopback listener stands. A host is listed once its listener is ready, or
+    /// with the reason it was given up on; a host still starting or retrying is absent.
+    private enum HostState { case ready, gaveUp(String) }
+    private var hostStates: [NWEndpoint.Host: HostState] = [:]
+
+    /// Whether the server accepts connections, and why not when it does not. Mirrored to
+    /// the status board so Settings can show it.
+    private(set) var status: ServerStatus = .stopped {
+        didSet { statusBoard.mcp = status }
+    }
+
+    /// Whether any loopback listener exists (ready or still starting).
+    var hasListeners: Bool { !listeners.isEmpty }
 
     /// Seconds a connection may go without receiving a byte before it gets 408 and is closed.
     private let readTimeout: TimeInterval
@@ -27,22 +45,28 @@ final class MCPHTTPServer {
     nonisolated static let defaultReadTimeout: TimeInterval = 15
 
     init(controlServer: ControlServer, port: UInt16 = MCPHTTPServer.defaultPort, tokenStore: MCPAuthToken? = nil,
-         readTimeout: TimeInterval = MCPHTTPServer.defaultReadTimeout) {
+         readTimeout: TimeInterval = MCPHTTPServer.defaultReadTimeout, statusBoard: ServerStatusBoard? = nil) {
         self.controlServer = controlServer
         self.port = port
         self.tokenStore = tokenStore ?? .shared
         self.readTimeout = readTimeout
+        self.statusBoard = statusBoard ?? .shared
     }
 
-    func start() {
+    /// Starts listening. Throws, leaving `status` failed and no listener open, when the token
+    /// cannot be created. Listener failures arrive later and are reported through `status`.
+    func start() throws {
         // Create the token before accepting connections so the file exists for clients.
         do {
             _ = try tokenStore.current()
         } catch {
-            print("MCPHTTPServer: not starting — could not create the MCP token: \(error)")
-            return
+            os_log(.error, log: log, "Not starting: could not create the MCP token: %{public}@", String(describing: error))
+            status = .failed("could not create the MCP token (\(error))")
+            throw error
         }
         isRunning = true
+        hostStates = [:]
+        status = .starting
 
         // Default validators keep the SDK's Host/Origin (DNS-rebinding) checks.
         let transport = StatelessHTTPServerTransport()
@@ -73,7 +97,7 @@ final class MCPHTTPServer {
             do {
                 try await server.start(transport: transport)
             } catch {
-                print("MCPHTTPServer: failed to start MCP server: \(error)")
+                os_log(.error, log: log, "Failed to start the MCP server: %{public}@", String(describing: error))
             }
         }
 
@@ -85,13 +109,15 @@ final class MCPHTTPServer {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            print("MCPHTTPServer: system wake — restarting listeners")
+            os_log(.info, log: log, "System wake: restarting listeners")
             MainActor.assumeIsolated { self?.restartAllListeners() }
         }
     }
 
     func stop() {
         isRunning = false
+        hostStates = [:]
+        status = .stopped
         if let obs = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             wakeObserver = nil
@@ -112,6 +138,8 @@ final class MCPHTTPServer {
         guard isRunning else { return }
         cancelListeners()
         restartBudget.resetAll()
+        hostStates = [:]
+        updateStatus()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.startListeners()
         }
@@ -119,13 +147,17 @@ final class MCPHTTPServer {
 
     /// Retries one host's listener after it failed. The other host's listener is left
     /// running, and each host gives up independently after `maxRestartAttempts`.
-    private func restartListener(on host: NWEndpoint.Host) {
+    private func restartListener(on host: NWEndpoint.Host, after error: NWError) {
         guard isRunning else { return }
         listeners.removeValue(forKey: host)?.cancel()
+        hostStates[host] = nil
         guard restartBudget.consumeRestart(for: host) else {
-            print("MCPHTTPServer: listener on \(host) reached max restart attempts (\(Self.maxRestartAttempts)) — giving up on it")
+            os_log(.error, log: log, "Listener on %{public}@ failed %d times; giving up on it: %{public}@",
+                   "\(host)", Self.maxRestartAttempts + 1, String(describing: error))
+            giveUp(on: host, reason: "\(host) port \(port): \(error) (gave up after \(Self.maxRestartAttempts) restarts)")
             return
         }
+        updateStatus()
         // Delay to let the port release
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.startListener(on: host)
@@ -142,6 +174,26 @@ final class MCPHTTPServer {
         for host in Self.loopbackHosts { startListener(on: host) }
     }
 
+    private func giveUp(on host: NWEndpoint.Host, reason: String) {
+        hostStates[host] = .gaveUp(reason)
+        updateStatus()
+    }
+
+    /// Listening while any loopback listener is ready; failed once every one was given up on.
+    private func updateStatus() {
+        guard isRunning else { return }
+        let ready = Self.loopbackHosts.filter { if case .ready = hostStates[$0] { return true }; return false }
+        if !ready.isEmpty {
+            status = .listening("\(ready.map { "\($0)" }.joined(separator: " and ")) port \(port)")
+            return
+        }
+        let reasons = Self.loopbackHosts.compactMap { host -> String? in
+            if case .gaveUp(let reason) = hostStates[host] { return reason }
+            return nil
+        }
+        status = reasons.count == Self.loopbackHosts.count ? .failed(reasons.joined(separator: "; ")) : .starting
+    }
+
     private func startListener(on host: NWEndpoint.Host) {
         guard isRunning, listeners[host] == nil, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
         let params = NWParameters.tcp
@@ -151,7 +203,9 @@ final class MCPHTTPServer {
         do {
             listener = try NWListener(using: params)
         } catch {
-            print("MCPHTTPServer: failed to create listener on \(host): \(error)")
+            os_log(.error, log: log, "Could not create the listener on %{public}@: %{public}@",
+                   "\(host)", String(describing: error))
+            giveUp(on: host, reason: "\(host) port \(port): could not create the listener (\(error))")
             return
         }
         configure(listener, host: host)
@@ -165,17 +219,19 @@ final class MCPHTTPServer {
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             switch state {
             case .ready:
-                print("MCPHTTPServer: listening on \(host) port \(capturedPort), path /mcp")
+                os_log(.info, log: log, "Listening on %{public}@ port %d, path /mcp", "\(host)", Int(capturedPort))
                 DispatchQueue.main.async {
                     guard let self, let listener, self.listeners[host] === listener else { return }
                     self.restartBudget.markReady(host)
+                    self.hostStates[host] = .ready
+                    self.updateStatus()
                 }
             case .failed(let error):
-                print("MCPHTTPServer: listener on \(host) failed: \(error)")
+                os_log(.error, log: log, "Listener on %{public}@ failed: %{public}@", "\(host)", String(describing: error))
                 DispatchQueue.main.async {
                     // Ignore failures from a listener that has already been replaced.
                     guard let self, let listener, self.listeners[host] === listener else { return }
-                    self.restartListener(on: host)
+                    self.restartListener(on: host, after: error)
                 }
             default:
                 break

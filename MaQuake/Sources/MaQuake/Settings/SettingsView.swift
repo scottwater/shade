@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage("apiAccess") private var apiAccess: String = "ask"
     @AppStorage(MCPAccess.defaultsKey) private var mcpAccess: String = MCPAccess.disabledValue
     @State private var mcpTokenMessage: String?
+    @ObservedObject private var serverStatus = ServerStatusBoard.shared
     @AppStorage("confirmOnQuit") private var confirmOnQuit: Bool = false
     @AppStorage("restoreTabsOnLaunch") private var restoreTabsOnLaunch: Bool = true
     @AppStorage("disableAnimation") private var disableAnimation: Bool = false
@@ -192,6 +193,9 @@ struct SettingsView: View {
                             }
                             .pickerStyle(.menu)
                             Spacer()
+                        }
+                        if let line = ServerStatusText.line(enabled: mcpAccess == MCPAccess.enabledValue, status: serverStatus.mcp) {
+                            statusLine(line, failed: ServerStatusText.isFailure(serverStatus.mcp))
                         }
                         Text("MCP clients with the token can read terminal output and run commands as you. The server listens on this Mac's loopback address only and stops as soon as you disable it.")
                             .font(.caption)
@@ -423,6 +427,21 @@ struct SettingsView: View {
         } catch {
             mcpTokenMessage = "Could not rotate the token: \(error)"
         }
+    }
+
+    /// A server's status under its picker; failures are marked so they are not missed.
+    private func statusLine(_ text: String, failed: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if failed {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(.orange)
+            }
+            Text(text)
+                .foregroundColor(failed ? .orange : .secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
     }
 
     private func screenID(for screen: NSScreen) -> Int {
