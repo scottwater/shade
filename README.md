@@ -31,16 +31,22 @@ open Macuake.dmg
 
 ### Build from source
 
-Requires: macOS 14+, Swift 5.9+, [Zig 0.15.2](https://ziglang.org/download/) (for GhosttyKit).
+Requires: macOS 14+, full Xcode with a Swift 6.x toolchain (the command line tools alone are not enough), and [Zig 0.15.x](https://ziglang.org/download/) to build GhosttyKit (`brew install zig@0.15`).
 
 ```bash
 git clone --recursive https://github.com/menemy/macuake.git
 cd macuake
-./scripts/build-ghostty.sh   # build GhosttyKit xcframework
-swift build                   # debug build
+./scripts/build-ghostty.sh     # build GhosttyKit xcframework
+./scripts/build-install.sh     # build and sign build/Macuake.app
 ```
 
-To build a signed app bundle, run `./scripts/build-install.sh`. It writes `build/Macuake.app` and changes nothing outside the repo. Add `--install` to install it as `/Applications/Macuake_dev.app`, or `--universal` / `--arch x86_64` to choose architectures. Without a Developer ID identity it signs ad-hoc. Run `./scripts/build-install.sh --help` for details.
+`build-install.sh` changes nothing outside the repo unless you pass `--install`, which installs the app as `/Applications/Macuake_dev.app`. Use `--universal` or `--arch x86_64` to choose architectures. Without a Developer ID identity it signs ad-hoc. Run `./scripts/build-install.sh --help` for details.
+
+For a quick debug build without an app bundle, the pinned MCP swift-sdk needs Swift 5 language mode:
+
+```bash
+swift build -Xswiftc -swift-version -Xswiftc 5
+```
 
 ## Usage
 

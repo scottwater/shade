@@ -19,7 +19,7 @@ set -euo pipefail
 # is missing, the app is signed ad-hoc, which runs on this Mac only. If
 # SIGNING_IDENTITY is set explicitly and missing, the build fails.
 #
-# Prerequisites: Xcode command line tools, and
+# Prerequisites: full Xcode with a Swift 6.x toolchain, and
 # vendor/ghostty/macos/GhosttyKit.xcframework (see the error message for how to
 # get it). Sparkle is fetched by SwiftPM.
 
@@ -97,10 +97,14 @@ INSTALL_PATH="/Applications/$APP_NAME.app"
 
 # --- Prerequisites -----------------------------------------------------------
 
-for tool in swift codesign install_name_tool otool lipo plutil ditto; do
+for tool in xcrun swift codesign install_name_tool otool lipo plutil ditto; do
     command -v "$tool" >/dev/null 2>&1 \
-        || die "'$tool' not found. Install the Xcode command line tools: xcode-select --install"
+        || die "'$tool' not found. Install Xcode from the App Store or developer.apple.com."
 done
+# swift build --build-system xcode needs full Xcode, not just the command line tools.
+xcodebuild -version >/dev/null 2>&1 \
+    || die "full Xcode is required (active developer dir: $(xcode-select -p 2>/dev/null || echo none)).
+Install Xcode and select it with: sudo xcode-select -s /Applications/Xcode.app"
 
 if [ ! -d "$GHOSTTYKIT" ]; then
     zig_note="zig is not installed (brew install zig@0.15)"
