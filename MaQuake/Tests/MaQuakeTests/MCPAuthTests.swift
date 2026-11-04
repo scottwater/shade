@@ -431,6 +431,17 @@ struct MCPHTTPServerAuthTests {
         }
     }
 
+    @Test func tokenRotatedDuringUploadIsRejected() async throws {
+        try await withServer { _, store, port in
+            let (head, body) = headerAndBody(initializeRequest(port: port, authorization: "Bearer \(try store.current())"))
+            // Headers pass the early check; the token rotates before the body is sent.
+            async let status = rawHTTPStatus(host: "127.0.0.1", port: port, chunks: [head, body], gap: 0.6)
+            try await Task.sleep(for: .milliseconds(300))
+            _ = try store.rotate()
+            #expect(await status == 401)
+        }
+    }
+
     @Test func chunkedRequestIsRejected() async throws {
         try await withServer { _, store, port in
             let request = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(try store.current())\r\n"
@@ -442,7 +453,7 @@ struct MCPHTTPServerAuthTests {
     @Test func oversizedContentLengthIsRejected() async throws {
         try await withServer { _, store, port in
             let request = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(try store.current())\r\n"
-                + "Content-Length: \(MCPHTTPRequestReader.defaultMaxBodyBytes + 1)\r\n\r\n"
+                + "Content-Length: \(MCPHTTPRequestReader.defaultMaxRequestBytes)\r\n\r\n"
             #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: request) == 413)
         }
     }

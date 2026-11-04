@@ -46,11 +46,13 @@ struct MCPHTTPRequestReader {
         case closed
     }
 
+    /// Cap on the header section alone (excluding CRLFCRLF).
     static let defaultMaxHeaderBytes = 65_536
-    static let defaultMaxBodyBytes = 1_048_576
+    /// Cap on the whole request: header section, delimiter and body.
+    static let defaultMaxRequestBytes = 1_048_576
 
     let maxHeaderBytes: Int
-    let maxBodyBytes: Int
+    let maxRequestBytes: Int
 
     private enum Phase {
         case head
@@ -64,9 +66,9 @@ struct MCPHTTPRequestReader {
     private var scanned = 0
 
     init(maxHeaderBytes: Int = MCPHTTPRequestReader.defaultMaxHeaderBytes,
-         maxBodyBytes: Int = MCPHTTPRequestReader.defaultMaxBodyBytes) {
+         maxRequestBytes: Int = MCPHTTPRequestReader.defaultMaxRequestBytes) {
         self.maxHeaderBytes = maxHeaderBytes
-        self.maxBodyBytes = maxBodyBytes
+        self.maxRequestBytes = maxRequestBytes
     }
 
     mutating func receive(_ data: Data) -> Step {
@@ -76,12 +78,14 @@ struct MCPHTTPRequestReader {
         case .head:
             buffer.append(contentsOf: data)
             guard let end = headerDelimiterIndex() else {
-                return buffer.count > maxHeaderBytes ? finish(.reject(Self.headersTooLarge)) : .needMoreData
+                // Leave room for a delimiter still in flight, so the verdict on a header
+                // section of exactly maxHeaderBytes does not depend on where reads split.
+                return buffer.count > maxHeaderBytes + 4 ? finish(.reject(Self.headersTooLarge)) : .needMoreData
             }
             guard end <= maxHeaderBytes else { return finish(.reject(Self.headersTooLarge)) }
             let headBytes = Array(buffer[..<end])
             buffer.removeFirst(end + 4)
-            switch Self.parseHead(headBytes, maxBodyBytes: maxBodyBytes) {
+            switch Self.parseHead(headBytes, maxRequestBytes: maxRequestBytes) {
             case .failure(let rejection):
                 return finish(.reject(rejection))
             case .success(let head):
@@ -143,7 +147,7 @@ struct MCPHTTPRequestReader {
         .init(statusCode: 400, message: message)
     }
 
-    private static func parseHead(_ bytes: [UInt8], maxBodyBytes: Int) -> Result<MCPHTTPRequestHead, MCPHTTPRejection> {
+    private static func parseHead(_ bytes: [UInt8], maxRequestBytes: Int) -> Result<MCPHTTPRequestHead, MCPHTTPRejection> {
         guard let text = String(bytes: bytes, encoding: .utf8) else {
             return .failure(badRequest("Request headers are not valid UTF-8"))
         }
@@ -194,8 +198,9 @@ struct MCPHTTPRequestReader {
                     return .failure(badRequest("Invalid Content-Length"))
                 }
                 // All digits but not an Int: far beyond any limit.
-                guard let value = Int(raw), value <= maxBodyBytes else {
-                    return .failure(.init(statusCode: 413, message: "Request body exceeds the \(maxBodyBytes)-byte limit"))
+                // The whole request (head, CRLFCRLF, body) must fit in maxRequestBytes.
+                guard let value = Int(raw), value <= maxRequestBytes - bytes.count - 4 else {
+                    return .failure(.init(statusCode: 413, message: "Request exceeds the \(maxRequestBytes)-byte limit"))
                 }
                 values.insert(value)
             }

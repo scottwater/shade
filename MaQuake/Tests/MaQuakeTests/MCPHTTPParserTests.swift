@@ -149,17 +149,67 @@ private func rejection(_ outcome: Outcome) -> MCPHTTPRejection? {
     }
 
     @Test func oversizedContentLengthIsRejectedBeforeTheBody() {
-        let limit = MCPHTTPRequestReader.defaultMaxBodyBytes
-        #expect(rejection(drive([request(body: "", contentLength: String(limit + 1))]))?.statusCode == 413)
+        let limit = MCPHTTPRequestReader.defaultMaxRequestBytes
+        // Head size (with CRLFCRLF) for a 7-digit Content-Length; both values below are 7 digits.
+        let headSize = request(body: "", contentLength: "1000000").count
+        let largestBody = limit - headSize
+        #expect(rejection(drive([request(body: "", contentLength: String(largestBody + 1))]))?.statusCode == 413)
         #expect(rejection(drive([request(body: "", contentLength: "99999999999999999999999")]))?.statusCode == 413)
-        // At the limit the reader waits for the body rather than rejecting.
-        #expect(drive([request(body: "", contentLength: String(limit))]).final == .needMoreData)
+        // When head + body is exactly the limit, the reader waits for the body rather than rejecting.
+        #expect(drive([request(body: "", contentLength: String(largestBody))]).final == .needMoreData)
+    }
+
+    @Test func requestCapCoversHeadersAndBodyTogether() {
+        let limit = MCPHTTPRequestReader.defaultMaxRequestBytes
+        // Each part is within its own bound (headers < 64 KB, body < 1 MB), but the sum is not.
+        let raw = request(body: "", extraHeaders: ["X-Pad: " + String(repeating: "a", count: 2_000)],
+                          contentLength: String(limit - 1_000))
+        let outcome = drive([raw])
+        #expect(outcome.head == nil)
+        #expect(rejection(outcome) == MCPHTTPRejection(statusCode: 413, message: "Request exceeds the \(limit)-byte limit"))
     }
 
     @Test func oversizedHeaderSectionIsRejected() {
         var reader = MCPHTTPRequestReader(maxHeaderBytes: 64)
         let step = reader.receive(Data(("POST /mcp HTTP/1.1\r\nX-Pad: " + String(repeating: "a", count: 100)).utf8))
         #expect(step == .reject(.init(statusCode: 431, message: "Request headers are too large")))
+    }
+
+    /// A GET whose header section (excluding CRLFCRLF) is exactly `size` bytes.
+    private func head(ofSize size: Int) -> Data {
+        let prefix = "GET /mcp HTTP/1.1\r\nX-Pad: "
+        return Data((prefix + String(repeating: "a", count: size - prefix.utf8.count) + "\r\n\r\n").utf8)
+    }
+
+    @Test func headerSectionAtLimitPassesAtEverySplitPoint() {
+        let limit = 64
+        let raw = head(ofSize: limit)
+        for split in 0...raw.count {
+            let outcome = drive([raw.prefix(split), raw.suffix(from: split)],
+                                reader: MCPHTTPRequestReader(maxHeaderBytes: limit))
+            #expect(outcome.head != nil && rejection(outcome) == nil, "split at byte \(split)")
+        }
+    }
+
+    @Test func headerSectionOverLimitFailsAtEverySplitPoint() {
+        let limit = 64
+        let raw = head(ofSize: limit + 1)
+        for split in 0...raw.count {
+            let outcome = drive([raw.prefix(split), raw.suffix(from: split)],
+                                reader: MCPHTTPRequestReader(maxHeaderBytes: limit))
+            #expect(rejection(outcome)?.statusCode == 431, "split at byte \(split)")
+        }
+    }
+
+    @Test func defaultHeaderLimitWaitsForADelimiterSplitAcrossReads() {
+        // The case from review: 65,536 header bytes plus the first CR of the delimiter.
+        let raw = head(ofSize: MCPHTTPRequestReader.defaultMaxHeaderBytes)
+        var reader = MCPHTTPRequestReader()
+        #expect(reader.receive(raw.prefix(raw.count - 3)) == .needMoreData)
+        guard case .head = reader.receive(raw.suffix(from: raw.count - 3)) else {
+            Issue.record("expected .head")
+            return
+        }
     }
 
     // MARK: Framing and malformed input

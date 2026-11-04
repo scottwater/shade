@@ -597,6 +597,12 @@ private final class MCPHTTPConnection: @unchecked Sendable {
                 self.queue.async { self.close() }
                 return
             }
+            // Checked again now that the body is in: a token rotated, or MCP disabled,
+            // while the body was uploading must not be honored.
+            if let denied = server.authorizationFailure(headers: head.headers) {
+                self.queue.async { self.respond(denied) }
+                return
+            }
             let response = await transport.handleRequest(request)
             #if DEBUG
             print("MCPHTTPServer: response \(response.statusCode) (\(response.bodyData?.count ?? 0) body bytes)")
