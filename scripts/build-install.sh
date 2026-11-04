@@ -266,21 +266,51 @@ fi
 
 # --- Install -----------------------------------------------------------------
 
+# Quit the installed copy the normal way so it can ask about running work.
+# It is addressed by path because a Homebrew Macuake may share its bundle id.
+# Never force-kill: if it is still running (the quit was cancelled, or this
+# terminal isn't allowed to send it Apple Events), stop and let the user decide.
 if pgrep -x "$APP_NAME" >/dev/null; then
-    echo "==> Quitting running $APP_NAME..."
-    pkill -x "$APP_NAME" || true
-    for _ in $(seq 1 50); do
+    echo "==> Asking $APP_NAME to quit (answer its prompt if it shows one)..."
+    osascript -e "tell application \"$INSTALL_PATH\" to quit" >/dev/null 2>&1 || true
+    for _ in $(seq 1 60); do
         pgrep -x "$APP_NAME" >/dev/null || break
-        sleep 0.1
+        sleep 0.5
     done
     if pgrep -x "$APP_NAME" >/dev/null; then
-        die "$APP_NAME is still running; quit it and run again"
+        die "$APP_NAME is still running, so nothing was installed. Quit it and run again.
+The new build is ready at $APP_BUNDLE."
     fi
 fi
 
+# Stage the copy beside the target (same volume, so the swaps are renames),
+# verify it, then swap it in, keeping the old install until the new one is in
+# place and restoring it if the swap fails.
 echo "==> Installing to $INSTALL_PATH..."
-rm -rf "$INSTALL_PATH"
-ditto "$APP_BUNDLE" "$INSTALL_PATH"
-codesign --verify --deep --strict --verbose=2 "$INSTALL_PATH"
+INSTALL_DIR="$(dirname "$INSTALL_PATH")"
+STAGE_DIR="$(mktemp -d "$INSTALL_DIR/.$APP_NAME.install.XXXXXX")" \
+    || die "can't write to $INSTALL_DIR"
+STAGED="$STAGE_DIR/$APP_NAME.app"
+PREVIOUS="$STAGE_DIR/previous.app"
+
+if ! ditto "$APP_BUNDLE" "$STAGED" \
+    || ! codesign --verify --deep --strict --verbose=2 "$STAGED"; then
+    rm -rf "$STAGE_DIR"
+    die "copying or verifying the new app failed; $INSTALL_PATH was left as it was"
+fi
+
+if [ -e "$INSTALL_PATH" ] && ! mv "$INSTALL_PATH" "$PREVIOUS"; then
+    rm -rf "$STAGE_DIR"
+    die "couldn't move the existing $INSTALL_PATH aside; it was left as it was"
+fi
+if ! mv "$STAGED" "$INSTALL_PATH"; then
+    if [ -e "$PREVIOUS" ]; then
+        mv "$PREVIOUS" "$INSTALL_PATH" || die "install failed and restoring the previous app failed; it is at $PREVIOUS"
+    fi
+    rm -rf "$STAGE_DIR"
+    die "moving the new app into place failed; the previous install was restored"
+fi
+rm -rf "$STAGE_DIR"
+
 echo "==> Installed and verified: $INSTALL_PATH"
 echo "Done."
