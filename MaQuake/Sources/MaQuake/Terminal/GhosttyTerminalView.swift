@@ -256,6 +256,9 @@ final class GhosttyTerminalView: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         guard let surface = backend?.surface else { super.flagsChanged(with: event); return }
+        // Releasing Option after Option+E leaves the accent pending; like upstream Ghostty,
+        // keep modifier changes out of the terminal while a composition is in progress.
+        if hasMarkedText() { return }
         var keyEvent = ghostty_input_key_s()
         keyEvent.action = GHOSTTY_ACTION_PRESS
         keyEvent.keycode = UInt32(event.keyCode)
