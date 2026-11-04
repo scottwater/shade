@@ -10,15 +10,15 @@ import MCP
 @MainActor
 final class MCPHTTPServer {
     private let port: UInt16
-    private var listeners: [NWListener] = []
+    private var listeners: [NWEndpoint.Host: NWListener] = [:]
     private var mcpServer: Server?
     private var transport: StatelessHTTPServerTransport?
     private weak var controlServer: ControlServer?
     private let tokenStore: MCPAuthToken
     private var isRunning = false
     private var wakeObserver: Any?
-    private var restartAttempts = 0
     private static let maxRestartAttempts = 5
+    private var restartBudget = MCPListenerRestartBudget(maxAttempts: MCPHTTPServer.maxRestartAttempts)
 
     nonisolated static let defaultPort: UInt16 = 19876
 
@@ -71,17 +71,16 @@ final class MCPHTTPServer {
             }
         }
 
-        startListener()
+        startListeners()
 
-        // Restart listener after system wake from sleep
+        // Restart listeners after system wake from sleep
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            print("MCPHTTPServer: system wake — restarting listener")
-            self?.restartAttempts = 0
-            self?.restartListener()
+            print("MCPHTTPServer: system wake — restarting listeners")
+            MainActor.assumeIsolated { self?.restartAllListeners() }
         }
     }
 
@@ -98,22 +97,32 @@ final class MCPHTTPServer {
     }
 
     private func cancelListeners() {
-        for listener in listeners { listener.cancel() }
-        listeners = []
+        for listener in listeners.values { listener.cancel() }
+        listeners = [:]
     }
 
-    private func restartListener() {
+    /// Restarts every loopback listener with a fresh budget (used after system wake).
+    private func restartAllListeners() {
         guard isRunning else { return }
-        guard restartAttempts < Self.maxRestartAttempts else {
-            print("MCPHTTPServer: max restart attempts (\(Self.maxRestartAttempts)) reached — giving up")
+        cancelListeners()
+        restartBudget.resetAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.startListeners()
+        }
+    }
+
+    /// Retries one host's listener after it failed. The other host's listener is left
+    /// running, and each host gives up independently after `maxRestartAttempts`.
+    private func restartListener(on host: NWEndpoint.Host) {
+        guard isRunning else { return }
+        listeners.removeValue(forKey: host)?.cancel()
+        guard restartBudget.consumeRestart(for: host) else {
+            print("MCPHTTPServer: listener on \(host) reached max restart attempts (\(Self.maxRestartAttempts)) — giving up on it")
             return
         }
-        restartAttempts += 1
-        cancelListeners()
         // Delay to let the port release
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self, self.isRunning else { return }
-            self.startListener()
+            self?.startListener(on: host)
         }
     }
 
@@ -123,36 +132,43 @@ final class MCPHTTPServer {
     /// wildcard address) keeps the port unreachable from other hosts.
     nonisolated static let loopbackHosts: [NWEndpoint.Host] = [.ipv4(.loopback), .ipv6(.loopback)]
 
-    private func startListener() {
-        guard isRunning, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
-        for host in Self.loopbackHosts {
-            let params = NWParameters.tcp
-            params.allowLocalEndpointReuse = true
-            params.requiredLocalEndpoint = .hostPort(host: host, port: nwPort)
-            let listener: NWListener
-            do {
-                listener = try NWListener(using: params)
-            } catch {
-                print("MCPHTTPServer: failed to create listener on \(host): \(error)")
-                continue
-            }
-            configure(listener, host: host)
-            listeners.append(listener)
-            listener.start(queue: .main)
+    private func startListeners() {
+        for host in Self.loopbackHosts { startListener(on: host) }
+    }
+
+    private func startListener(on host: NWEndpoint.Host) {
+        guard isRunning, listeners[host] == nil, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        params.requiredLocalEndpoint = .hostPort(host: host, port: nwPort)
+        let listener: NWListener
+        do {
+            listener = try NWListener(using: params)
+        } catch {
+            print("MCPHTTPServer: failed to create listener on \(host): \(error)")
+            return
         }
+        configure(listener, host: host)
+        listeners[host] = listener
+        listener.start(queue: .main)
     }
 
     private func configure(_ listener: NWListener, host: NWEndpoint.Host) {
         let capturedPort = port
-        listener.stateUpdateHandler = { [weak self] state in
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
             switch state {
             case .ready:
-                DispatchQueue.main.async { self?.restartAttempts = 0 }
                 print("MCPHTTPServer: listening on \(host) port \(capturedPort), path /mcp")
-            case .failed(let error):
-                print("MCPHTTPServer: listener on \(host) failed: \(error) — restarting")
                 DispatchQueue.main.async {
-                    self?.restartListener()
+                    guard let self, let listener, self.listeners[host] === listener else { return }
+                    self.restartBudget.markReady(host)
+                }
+            case .failed(let error):
+                print("MCPHTTPServer: listener on \(host) failed: \(error)")
+                DispatchQueue.main.async {
+                    // Ignore failures from a listener that has already been replaced.
+                    guard let self, let listener, self.listeners[host] === listener else { return }
+                    self.restartListener(on: host)
                 }
             default:
                 break
@@ -233,14 +249,12 @@ final class MCPHTTPServer {
                 return
             }
 
+            // Payloads are never logged: request and response bodies can carry the
+            // token (or terminal output that contains it). Only sizes are printed.
             #if DEBUG
-            print("MCPHTTPServer: \(parsed.method) \(parsed.path)")
+            print("MCPHTTPServer: \(parsed.method) \(parsed.path) (\(parsed.body?.count ?? 0) body bytes)")
             for (key, value) in parsed.headers {
                 print("MCPHTTPServer:   \(key): \(redactedHeaderValue(key: key, value: value))")
-            }
-            if let body = parsed.body, let bodyStr = String(data: body, encoding: .utf8) {
-                let preview = bodyStr.prefix(200)
-                print("MCPHTTPServer:   body: \(preview)\(bodyStr.count > 200 ? "..." : "")")
             }
             #endif
 
@@ -270,11 +284,7 @@ final class MCPHTTPServer {
                 }
                 let response = await transport.handleRequest(httpRequest)
                 #if DEBUG
-                print("MCPHTTPServer: response \(response.statusCode)")
-                if let body = response.bodyData, let str = String(data: body, encoding: .utf8) {
-                    let preview = str.prefix(200)
-                    print("MCPHTTPServer:   body: \(preview)\(str.count > 200 ? "..." : "")")
-                }
+                print("MCPHTTPServer: response \(response.statusCode) (\(response.bodyData?.count ?? 0) body bytes)")
                 #endif
                 sendHTTPResponse(response, on: connection)
             }
@@ -559,5 +569,38 @@ final class MCPHTTPServer {
 
         let response = controlServer.handleRequest(jsonString)
         return CallTool.Result(content: [.text(response)])
+    }
+}
+
+/// Restart budget for the loopback listeners, tracked separately per host so a host
+/// that keeps failing (e.g. another process holds [::1]:PORT) neither restarts nor
+/// refills the budget of the healthy one.
+struct MCPListenerRestartBudget {
+    let maxAttempts: Int
+    private var attempts: [NWEndpoint.Host: Int] = [:]
+
+    init(maxAttempts: Int) {
+        self.maxAttempts = maxAttempts
+    }
+
+    func attempts(for host: NWEndpoint.Host) -> Int {
+        attempts[host, default: 0]
+    }
+
+    /// Counts a restart for `host`. Returns false once that host has used its budget.
+    mutating func consumeRestart(for host: NWEndpoint.Host) -> Bool {
+        let used = attempts[host, default: 0]
+        guard used < maxAttempts else { return false }
+        attempts[host] = used + 1
+        return true
+    }
+
+    /// The host's listener became ready, so its own budget is refilled.
+    mutating func markReady(_ host: NWEndpoint.Host) {
+        attempts[host] = 0
+    }
+
+    mutating func resetAll() {
+        attempts = [:]
     }
 }

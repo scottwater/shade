@@ -88,25 +88,55 @@ final class MCPAuthToken {
 
     // MARK: - Storage
 
-    /// Reads the stored token. Returns nil when the file is missing, empty, not owned by
-    /// this user, or readable by others (a token that may have leaked is replaced).
+    /// Reads the stored token. Returns nil (so a new token is generated) when the file is
+    /// missing or empty, when it or its directory could have been written by someone
+    /// else, or when the file is readable by others (a token that may have leaked).
+    /// The checks run on the same descriptor the token is read from, so the file can't
+    /// be swapped between the check and the read.
     private func readStoredToken() throws -> String? {
-        let path = fileURL.path
+        guard Self.isTrustedDirectory(directory.path) else { return nil }
+
+        let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
         var info = stat()
-        guard lstat(path, &info) == 0 else { return nil }
-        guard (info.st_mode & S_IFMT) == S_IFREG,
+        guard fstat(fd, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
               info.st_uid == getuid(),
               (info.st_mode & 0o077) == 0 else { return nil }
-        let data = try Data(contentsOf: fileURL)
+
+        var data = Data()
+        var chunk = [UInt8](repeating: 0, count: 256)
+        while data.count < 4096 {
+            let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if n < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if n == 0 { break }
+            data.append(contentsOf: chunk[0..<n])
+        }
         let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty ? nil : token
+    }
+
+    /// The support directory must be a real directory owned by this user that nobody
+    /// else can write to; otherwise its contents can't be trusted.
+    nonisolated static func isTrustedDirectory(_ path: String) -> Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return false }
+        return (info.st_mode & S_IFMT) == S_IFDIR
+            && info.st_uid == getuid()
+            && (info.st_mode & 0o022) == 0
     }
 
     private func write(_ token: String) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
-        _ = chmod(directory.path, 0o700)
+        guard chmod(directory.path, 0o700) == 0 else { throw MCPAuthError.writeFailed(errno) }
+        guard Self.isTrustedDirectory(directory.path) else { throw MCPAuthError.untrustedDirectory }
 
         // Write a fresh 0600 file beside the target, then rename it into place so the
         // token never exists on disk with wider permissions.
@@ -132,9 +162,11 @@ final class MCPAuthToken {
 enum MCPAuthError: Error, CustomStringConvertible {
     case randomGenerationFailed(OSStatus)
     case writeFailed(Int32)
+    case untrustedDirectory
 
     var description: String {
         switch self {
+        case .untrustedDirectory: return "MCP token directory is not owned by this user or is writable by others"
         case .randomGenerationFailed(let status): return "SecRandomCopyBytes failed (\(status))"
         case .writeFailed(let code): return "writing MCP token failed: \(String(cString: strerror(code)))"
         }

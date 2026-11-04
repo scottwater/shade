@@ -59,6 +59,45 @@ private func mode(of path: String) -> mode_t {
         #expect(mode(of: store.fileURL.path) == 0o600)
     }
 
+    @Test func tokenInWritableByOthersDirectoryIsReplaced() throws {
+        let dir = makeTempDirectory()
+        let old = try MCPAuthToken(directory: dir).current()
+        chmod(dir.path, 0o777)
+        #expect(!MCPAuthToken.isTrustedDirectory(dir.path))
+        let replaced = try MCPAuthToken(directory: dir).current()
+        #expect(replaced != old)
+        #expect(mode(of: dir.path) == 0o700)
+        #expect(MCPAuthToken.isTrustedDirectory(dir.path))
+    }
+
+    @Test func symlinkedTokenFileIsNotTrusted() throws {
+        let dir = makeTempDirectory()
+        let store = MCPAuthToken(directory: dir)
+        _ = try store.current()
+        // Point mcp-token at another 0600 file holding a planted token.
+        let planted = dir.deletingLastPathComponent().appendingPathComponent("planted")
+        try "planted-token\n".write(to: planted, atomically: false, encoding: .utf8)
+        chmod(planted.path, 0o600)
+        unlink(store.fileURL.path)
+        symlink(planted.path, store.fileURL.path)
+        let token = try MCPAuthToken(directory: dir).current()
+        #expect(token != "planted-token")
+        var info = stat()
+        lstat(store.fileURL.path, &info)
+        #expect((info.st_mode & S_IFMT) == S_IFREG)
+    }
+
+    @Test func symlinkedDirectoryIsNotTrusted() throws {
+        let real = makeTempDirectory()
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let link = real.deletingLastPathComponent().appendingPathComponent("link")
+        symlink(real.path, link.path)
+        #expect(MCPAuthToken.isTrustedDirectory(real.path))
+        #expect(!MCPAuthToken.isTrustedDirectory(link.path))
+        #expect(throws: MCPAuthError.self) { try MCPAuthToken(directory: link).current() }
+    }
+
     @Test func tokenFileReadableByOthersIsReplaced() throws {
         let dir = makeTempDirectory()
         let old = try MCPAuthToken(directory: dir).current()
@@ -113,6 +152,31 @@ private func mode(of path: String) -> mode_t {
         #expect(MCPHTTPServer.redactedHeaderValue(key: "Authorization", value: "Bearer secret") == "<redacted>")
         #expect(MCPHTTPServer.redactedHeaderValue(key: "authorization", value: "Bearer secret") == "<redacted>")
         #expect(MCPHTTPServer.redactedHeaderValue(key: "Content-Type", value: "application/json") == "application/json")
+    }
+
+    @Test func restartBudgetIsTrackedPerHost() {
+        let v4 = NWEndpoint.Host.ipv4(.loopback)
+        let v6 = NWEndpoint.Host.ipv6(.loopback)
+        var budget = MCPListenerRestartBudget(maxAttempts: 3)
+
+        // IPv6 keeps failing while IPv4 keeps becoming ready.
+        for _ in 0..<3 {
+            let allowed = budget.consumeRestart(for: v6)
+            #expect(allowed)
+            budget.markReady(v4)
+        }
+        let v6Exhausted = !budget.consumeRestart(for: v6) // gives up on IPv6 only
+        #expect(v6Exhausted)
+        #expect(budget.attempts(for: v6) == 3)
+        #expect(budget.attempts(for: v4) == 0)
+        let v4Allowed = budget.consumeRestart(for: v4) // IPv4 still has its own budget
+        #expect(v4Allowed)
+
+        budget.markReady(v6)
+        let v6Refilled = budget.consumeRestart(for: v6)
+        #expect(v6Refilled)
+        budget.resetAll()
+        #expect(budget.attempts(for: v6) == 0 && budget.attempts(for: v4) == 0)
     }
 
     @Test func mcpIsDisabledByDefaultAndForLegacyAsk() {
