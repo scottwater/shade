@@ -1,38 +1,224 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Download pre-built GhosttyKit.xcframework from GitHub Releases.
-# Falls back to building from source if no release is found.
+# Download a prebuilt GhosttyKit.xcframework from GitHub Releases, verify it
+# against a digest pinned in this repo, and install it into vendor/ghostty/macos/.
+# Falls back to building from source when the release isn't available.
+#
+# Trust model: the only thing trusted is scripts/ghosttykit.sha256, which is
+# committed here and keyed by the Ghostty submodule commit. The release asset
+# itself, and any checksum GitHub or the release shows beside it, come from the
+# same mutable place as the asset, so they are not independent trust and are
+# never consulted. No pinned digest for the current commit means no install.
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/download-ghosttykit.sh [--print-digest [TARBALL]]
+
+  (no options)          Install the prebuilt GhosttyKit.xcframework for the pinned
+                        Ghostty commit, verified against scripts/ghosttykit.sha256.
+  --print-digest        Download the release asset into a private temp dir, check its
+                        layout, and print the line to add to scripts/ghosttykit.sha256.
+                        Installs nothing.
+  --print-digest FILE   Same, for a GhosttyKit.xcframework.tar.gz you already have.
+
+Environment:
+  GHOSTTYKIT_REPO       GitHub repo to download from (default: menemy/macuake).
+  GHOSTTY_ALLOW_UNPINNED=1
+                        Accept a vendor/ghostty checkout at a commit other than the
+                        one this macuake commit pins. The digest is still required.
+EOF
+}
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GHOSTTY_DIR="$PROJECT_ROOT/vendor/ghostty"
-XCFRAMEWORK_DIR="$GHOSTTY_DIR/macos/GhosttyKit.xcframework"
+INSTALL_DIR="$GHOSTTY_DIR/macos"
+FRAMEWORK="GhosttyKit.xcframework"
+XCFRAMEWORK_DIR="$INSTALL_DIR/$FRAMEWORK"
+ASSET="$FRAMEWORK.tar.gz"
+DIGESTS_FILE="$SCRIPT_DIR/ghosttykit.sha256"
+# Upstream publishes ghosttykit-<sha> releases from its build-ghosttykit workflow;
+# this fork does not, so GITHUB_REPOSITORY is deliberately not used here.
+REPO="${GHOSTTYKIT_REPO:-menemy/macuake}"
 
-if [ -d "$XCFRAMEWORK_DIR" ]; then
-    echo "GhosttyKit.xcframework already exists, skipping download"
+# shellcheck source=scripts/ghostty-submodule.sh
+. "$SCRIPT_DIR/ghostty-submodule.sh"
+
+die() {
+    echo "Error: $*" >&2
+    exit 1
+}
+
+MODE=install
+LOCAL_TARBALL=""
+case "${1:-}" in
+    "") ;;
+    --print-digest)
+        MODE=print
+        LOCAL_TARBALL="${2:-}"
+        [ $# -le 2 ] || { usage >&2; exit 2; }
+        ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+[ "$MODE" = print ] || [ $# -le 1 ] || { usage >&2; exit 2; }
+
+# 1. The submodule decides which release to use, so check it before anything else.
+SHA="$(ghostty_submodule_sha "$PROJECT_ROOT")" || exit 1
+TAG="ghosttykit-$SHA"
+
+if [ "$MODE" = install ] && [ -d "$XCFRAMEWORK_DIR" ]; then
+    echo "GhosttyKit.xcframework already exists, skipping download."
+    echo "(It is not re-verified. Move it aside and rerun to replace it.)"
     exit 0
 fi
 
-SHA=$(cd "$GHOSTTY_DIR" && git rev-parse HEAD)
-TAG="ghosttykit-$SHA"
-REPO="${GITHUB_REPOSITORY:-menemy/macuake}"
+# 2. Find the pinned digest before downloading anything.
+pinned_digest() {
+    [ -f "$DIGESTS_FILE" ] || return 0
+    awk -v sha="$SHA" '$1 !~ /^#/ && $1 == sha { print $2; exit }' "$DIGESTS_FILE"
+}
 
-echo "Looking for pre-built GhosttyKit (SHA: ${SHA:0:12})..."
-
-TARBALL="/tmp/GhosttyKit.xcframework.tar.gz"
-
-if gh release download "$TAG" --repo "$REPO" --pattern "GhosttyKit.xcframework.tar.gz" --dir /tmp --clobber 2>/dev/null; then
-    echo "Downloaded from release $TAG"
-    mkdir -p "$GHOSTTY_DIR/macos"
-    tar xzf "$TARBALL" -C "$GHOSTTY_DIR/macos"
-    rm -f "$TARBALL"
-    echo "Extracted to $XCFRAMEWORK_DIR"
-else
-    echo "No pre-built release found for $TAG"
-    echo "Falling back to building from source..."
-    echo "Installing zig@0.15 (Ghostty requires 0.15.x)..."
-    brew install zig@0.15 2>/dev/null || true
-    export PATH="$(brew --prefix zig@0.15)/bin:$PATH"
-    "$SCRIPT_DIR/build-ghostty.sh"
+if [ "$MODE" = install ]; then
+    EXPECTED="$(pinned_digest)"
+    if [ -z "$EXPECTED" ]; then
+        die "no pinned GhosttyKit digest for Ghostty $SHA in ${DIGESTS_FILE#"$PROJECT_ROOT"/}.
+Refusing to install an unverified binary. Either build from source:
+    ./scripts/build-ghostty.sh --universal
+or pin a digest you trust:
+    ./scripts/download-ghosttykit.sh --print-digest
+then check that digest against a source you trust (for example a digest the
+release's maintainer gives you out of band; builds aren't byte-for-byte
+reproducible, so your own build won't match), add the printed line to
+${DIGESTS_FILE#"$PROJECT_ROOT"/} and commit it."
+    fi
+    case "$EXPECTED" in
+        *[!0-9a-f]*|"") die "malformed digest for $SHA in ${DIGESTS_FILE#"$PROJECT_ROOT"/}: '$EXPECTED'" ;;
+    esac
+    [ ${#EXPECTED} -eq 64 ] || die "malformed digest for $SHA in ${DIGESTS_FILE#"$PROJECT_ROOT"/}: '$EXPECTED'"
 fi
+
+# 3. Work in a private temp dir so concurrent runs can't clobber each other.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ghosttykit.XXXXXX")"
+PARTIAL=""
+cleanup() {
+    rm -rf "$WORK_DIR"
+    [ -z "$PARTIAL" ] || rm -rf "$PARTIAL"
+}
+trap cleanup EXIT
+
+TARBALL="$WORK_DIR/$ASSET"
+if [ -n "$LOCAL_TARBALL" ]; then
+    [ -f "$LOCAL_TARBALL" ] || die "no such file: $LOCAL_TARBALL"
+    cp "$LOCAL_TARBALL" "$TARBALL"
+else
+    echo "Looking for prebuilt GhosttyKit in $REPO release $TAG..."
+    if ! gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir "$WORK_DIR"; then
+        if [ "$MODE" = print ]; then
+            die "could not download $ASSET from $REPO release $TAG."
+        fi
+        echo "No prebuilt release found for $TAG"
+        echo "Falling back to building from source..."
+        echo "Installing zig@0.15 (Ghostty requires 0.15.x)..."
+        brew install zig@0.15 2>/dev/null || true
+        PATH="$(brew --prefix zig@0.15)/bin:$PATH"
+        export PATH
+        "$SCRIPT_DIR/build-ghostty.sh"
+        exit 0
+    fi
+    [ -f "$TARBALL" ] || die "the $TAG release has no $ASSET."
+fi
+
+ACTUAL="$(shasum -a 256 "$TARBALL" | awk '{ print $1 }')"
+
+# 4. Verify the digest before the archive is even listed.
+if [ "$MODE" = install ] && [ "$ACTUAL" != "$EXPECTED" ]; then
+    die "$ASSET from $REPO release $TAG does not match the pinned digest.
+    expected: $EXPECTED
+    got:      $ACTUAL
+Nothing was installed. The release asset may have been replaced; don't repin
+without finding out why. Build from source instead: ./scripts/build-ghostty.sh --universal"
+fi
+
+# 5. Check the archive holds only GhosttyKit.xcframework/..., with no links,
+#    absolute paths or '..' components, before extracting it.
+ENTRIES="$WORK_DIR/entries"
+tar -tzf "$TARBALL" >"$ENTRIES" 2>/dev/null || die "$ASSET is not a readable gzip tar archive."
+[ -s "$ENTRIES" ] || die "$ASSET is empty."
+if grep -Ev "^$FRAMEWORK(/|\$)" "$ENTRIES" >/dev/null \
+    || grep -E '(^|/)\.\.(/|$)' "$ENTRIES" >/dev/null; then
+    die "$ASSET has entries outside $FRAMEWORK/; refusing to extract it."
+fi
+if tar -tvzf "$TARBALL" 2>/dev/null | grep -Ev '^[-d]' >/dev/null \
+    || tar -tvzf "$TARBALL" 2>/dev/null | grep -F ' link to ' >/dev/null; then
+    die "$ASSET contains links or special files; refusing to extract it."
+fi
+
+STAGE="$WORK_DIR/stage"
+mkdir "$STAGE"
+tar -xzf "$TARBALL" -C "$STAGE" || die "could not extract $ASSET."
+STAGED="$STAGE/$FRAMEWORK"
+
+# 6. Check the extracted framework looks like the one build-ghostty.sh makes:
+#    a macOS library with its headers, described by Info.plist.
+check_layout() {
+    local plist="$STAGED/Info.plist" id lib
+    [ -d "$STAGED" ] || { echo "no $FRAMEWORK directory"; return 1; }
+    plutil -lint -s "$plist" >/dev/null 2>&1 || { echo "missing or invalid Info.plist"; return 1; }
+    id="$(plutil -extract AvailableLibraries.0.LibraryIdentifier raw -o - "$plist" 2>/dev/null)" \
+        || { echo "Info.plist lists no libraries"; return 1; }
+    lib="$(plutil -extract AvailableLibraries.0.LibraryPath raw -o - "$plist" 2>/dev/null)" \
+        || { echo "Info.plist has no LibraryPath"; return 1; }
+    case "$id/$lib" in
+        macos-*/*) ;;
+        *) echo "first library is '$id/$lib', not a macOS library"; return 1 ;;
+    esac
+    case "$id/$lib" in
+        */../*|../*|*/..) echo "Info.plist library path escapes the framework"; return 1 ;;
+    esac
+    [ -f "$STAGED/$id/$lib" ] || { echo "missing $id/$lib"; return 1; }
+    [ -f "$STAGED/$id/Headers/ghostty.h" ] || { echo "missing $id/Headers/ghostty.h"; return 1; }
+    [ -f "$STAGED/$id/Headers/module.modulemap" ] || { echo "missing $id/Headers/module.modulemap"; return 1; }
+}
+if ! problem="$(check_layout)"; then
+    die "$ASSET doesn't have the expected $FRAMEWORK layout ($problem). Nothing was installed."
+fi
+
+if [ "$MODE" = print ]; then
+    {
+        echo "Digest of $ASSET for Ghostty $SHA"
+        if [ -n "$LOCAL_TARBALL" ]; then
+            echo "(from $LOCAL_TARBALL)."
+        else
+            echo "(from $REPO release $TAG)."
+        fi
+        echo "This only says what the file is, not that it is safe. Confirm it against a"
+        echo "source you trust before adding this line to ${DIGESTS_FILE#"$PROJECT_ROOT"/}:"
+    } >&2
+    echo "$SHA  $ACTUAL"
+    exit 0
+fi
+
+# 7. Install: move into a private dir beside the destination (same filesystem),
+#    then rename into place so an interrupted run never leaves a half-copied
+#    framework at the final path. BSD mv moves a directory *into* an existing
+#    one, so the existence check and rename happen under a mkdir lock.
+mkdir -p "$INSTALL_DIR"
+PARTIAL="$(mktemp -d "$INSTALL_DIR/.ghosttykit-partial.XXXXXX")"
+mv "$STAGED" "$PARTIAL/$FRAMEWORK"
+LOCK="$INSTALL_DIR/.ghosttykit-install.lock"
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+    [ "$waited" -lt 60 ] || die "another install holds $LOCK. If none is running, remove that directory and rerun."
+    sleep 1
+    waited=$((waited + 1))
+done
+trap 'rmdir "$LOCK" 2>/dev/null || true; cleanup' EXIT
+if [ -e "$XCFRAMEWORK_DIR" ]; then
+    echo "GhosttyKit.xcframework appeared while downloading (another run?); leaving it in place."
+    exit 0
+fi
+mv "$PARTIAL/$FRAMEWORK" "$XCFRAMEWORK_DIR"
+echo "Verified $ASSET (sha256 $ACTUAL) from $REPO release $TAG"
+echo "Installed $XCFRAMEWORK_DIR"

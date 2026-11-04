@@ -1,0 +1,13 @@
+# Pinned SHA-256 digests of GhosttyKit.xcframework.tar.gz, keyed by the Ghostty
+# commit vendor/ghostty is pinned at. download-ghosttykit.sh installs a prebuilt
+# GhosttyKit only when the downloaded file matches the line for that commit.
+#
+# Format: <ghostty-commit>  <sha256 of GhosttyKit.xcframework.tar.gz>
+# Add a line with: ./scripts/download-ghosttykit.sh --print-digest
+# then confirm the digest against a source you trust (not the release itself)
+# before committing it.
+#
+# 332b2aef...: menemy/macuake release ghosttykit-332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28,
+# asset uploaded 2026-06-18. Recorded 2026-11-04 from that download; it matches the
+# digest GitHub reports for the asset, which is the same source, not independent.
+332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28  acc52b1b6d31582e040c2277e093d0468947776700b716c8f4109b3b6863e5e7
