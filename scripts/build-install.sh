@@ -1,117 +1,262 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build Maquake, sign it, and optionally install to /Applications.
-# Usage: ./scripts/build-install.sh [--install]
+# Build Macuake as a signed .app bundle, and optionally install it.
+#
+# Usage: ./scripts/build-install.sh [--arch arm64|x86_64 | --universal] [--install]
+#
+#   (no flags)     Build build/Macuake.app for this Mac's architecture. Nothing
+#                  outside the repository is touched.
+#   --arch ARCH    Build for ARCH (arm64 or x86_64) instead of the native one.
+#   --universal    Build for arm64 and x86_64.
+#   --install      Build build/Macuake_dev.app, quit a running Macuake_dev, and
+#                  replace /Applications/Macuake_dev.app with it. The _dev name
+#                  keeps it apart from a Homebrew-installed Macuake.app.
+#
+# Signing: uses the Developer ID identity below (override with SIGNING_IDENTITY,
+# a name or SHA-1 from `security find-identity -v -p codesigning`)
+# with the hardened runtime when it is in the keychain. If the default identity
+# is missing, the app is signed ad-hoc, which runs on this Mac only. If
+# SIGNING_IDENTITY is set explicitly and missing, the build fails.
+#
+# Prerequisites: Xcode command line tools, and
+# vendor/ghostty/macos/GhosttyKit.xcframework (see the error message for how to
+# get it). Sparkle is fetched by SwiftPM.
+
+DEFAULT_SIGNING_IDENTITY="Developer ID Application: Denti.AI Technology Inc (45N4N4R4C3)"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-APP_BUNDLE="$PROJECT_ROOT/build/Macuake.app"
-ENTITLEMENTS="$PROJECT_ROOT/MaQuake/Resources/MaQuake.entitlements"
-BINARY="$APP_BUNDLE/Contents/MacOS/Macuake"
-SIGNING_IDENTITY="Developer ID Application: Denti.AI Technology Inc (45N4N4R4C3)"
+RESOURCES_SRC="$PROJECT_ROOT/MaQuake/Resources"
+ENTITLEMENTS="$RESOURCES_SRC/MaQuake.entitlements"
+GHOSTTYKIT="$PROJECT_ROOT/vendor/ghostty/macos/GhosttyKit.xcframework"
+PRODUCTS_DIR="$PROJECT_ROOT/.build/apple/Products/Release"
+SPARKLE_SRC="$PROJECT_ROOT/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+PLISTBUDDY=/usr/libexec/PlistBuddy
+
+die() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+usage() {
+    sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# --- Arguments ---------------------------------------------------------------
+
+ARCHS=()
+INSTALL=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch)
+            [ $# -ge 2 ] || die "--arch needs a value (arm64 or x86_64)"
+            case "$2" in
+                arm64|x86_64) ARCHS=("$2") ;;
+                *) die "unsupported architecture '$2' (use arm64 or x86_64, or --universal)" ;;
+            esac
+            shift 2
+            ;;
+        --arch=*)
+            set -- --arch "${1#--arch=}" "${@:2}"
+            ;;
+        --universal)
+            ARCHS=(arm64 x86_64)
+            shift
+            ;;
+        --install)
+            INSTALL=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            die "unknown argument '$1'"
+            ;;
+    esac
+done
+
+if [ ${#ARCHS[@]} -eq 0 ]; then
+    case "$(uname -m)" in
+        arm64) ARCHS=(arm64) ;;
+        x86_64) ARCHS=(x86_64) ;;
+        *) die "unsupported host architecture '$(uname -m)'; pass --arch" ;;
+    esac
+fi
+
+if [ "$INSTALL" -eq 1 ]; then
+    APP_NAME="Macuake_dev"
+else
+    APP_NAME="Macuake"
+fi
+APP_BUNDLE="$PROJECT_ROOT/build/$APP_NAME.app"
+INSTALL_PATH="/Applications/$APP_NAME.app"
+
+# --- Prerequisites -----------------------------------------------------------
+
+for tool in swift codesign install_name_tool otool lipo plutil ditto; do
+    command -v "$tool" >/dev/null 2>&1 \
+        || die "'$tool' not found. Install the Xcode command line tools: xcode-select --install"
+done
+
+if [ ! -d "$GHOSTTYKIT" ]; then
+    zig_note="zig is not installed (brew install zig@0.15)"
+    command -v zig >/dev/null 2>&1 && zig_note="zig found: $(zig version 2>/dev/null || echo unknown version)"
+    die "GhosttyKit.xcframework not found at ${GHOSTTYKIT#"$PROJECT_ROOT"/}.
+Get it with:
+    git submodule update --init vendor/ghostty
+    ./scripts/download-ghosttykit.sh    # prebuilt, falls back to building from source
+or build it from source (needs zig 0.15.x; $zig_note):
+    ./scripts/build-ghostty.sh --universal"
+fi
+
+GHOSTTY_ARCHS="$(plutil -extract AvailableLibraries.0.SupportedArchitectures json -o - "$GHOSTTYKIT/Info.plist" 2>/dev/null || true)"
+for arch in "${ARCHS[@]}"; do
+    case "$GHOSTTY_ARCHS" in
+        *"\"$arch\""*) ;;
+        *) die "GhosttyKit.xcframework has no $arch slice (has: ${GHOSTTY_ARCHS:-unknown}).
+Rebuild it with ./scripts/build-ghostty.sh --universal, or build for an architecture it has." ;;
+    esac
+done
+
+# Signing mode, decided up front so the log says what kind of app this is.
+if [ -n "${SIGNING_IDENTITY:-}" ]; then
+    security find-identity -v -p codesigning | grep -qF "$SIGNING_IDENTITY" \
+        || die "SIGNING_IDENTITY '$SIGNING_IDENTITY' is not a valid codesigning identity in the keychain.
+List them with: security find-identity -v -p codesigning"
+    SIGN_ID="$SIGNING_IDENTITY"
+elif security find-identity -v -p codesigning | grep -qF "\"$DEFAULT_SIGNING_IDENTITY\""; then
+    SIGN_ID="$DEFAULT_SIGNING_IDENTITY"
+else
+    SIGN_ID="-"
+fi
+if [ "$SIGN_ID" = "-" ]; then
+    RUNTIME_OPTS=()
+    echo "==> Signing mode: ad-hoc (no Developer ID identity found); runs on this Mac only"
+else
+    RUNTIME_OPTS=(--options runtime)
+    echo "==> Signing mode: $SIGN_ID (hardened runtime)"
+fi
+
+# --- Build -------------------------------------------------------------------
 
 cd "$PROJECT_ROOT"
 
-ARCH="${1:---arch arm64}"
-if [ "$ARCH" = "--universal" ]; then
-    echo "==> Building universal release (arm64 + x86_64)..."
-    swift build --build-system xcode -c release --arch arm64 --arch x86_64
-else
-    echo "==> Building release (arm64)..."
-    swift build --build-system xcode -c release --arch arm64
-fi
+ARCH_FLAGS=()
+for arch in "${ARCHS[@]}"; do
+    ARCH_FLAGS+=(--arch "$arch")
+done
 
-echo "==> Copying binary..."
-cp .build/apple/Products/Release/Macuake "$BINARY"
+# The pinned MCP swift-sdk does not compile in the Swift 6 language mode that
+# newer toolchains apply to it. Macuake itself is already Swift 5 mode
+# (tools-version 5.10), so forcing 5 for every target is safe on older
+# toolchains and required on newer ones.
+SWIFT_MODE_FLAGS=(-Xswiftc -swift-version -Xswiftc 5)
 
-echo "==> Copying Info.plist..."
-cp "$PROJECT_ROOT/MaQuake/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+echo "==> Building release (${ARCHS[*]})..."
+swift build --build-system xcode -c release "${ARCH_FLAGS[@]}" "${SWIFT_MODE_FLAGS[@]}"
 
-echo "==> Copying icon..."
-RESOURCES_DIR="$APP_BUNDLE/Contents/Resources"
-mkdir -p "$RESOURCES_DIR"
-cp "$PROJECT_ROOT/MaQuake/Resources/maquake.icns" "$RESOURCES_DIR/" 2>/dev/null || true
+BUILT_BINARY="$PRODUCTS_DIR/Macuake"
+[ -f "$BUILT_BINARY" ] || die "build succeeded but $BUILT_BINARY is missing"
+for arch in "${ARCHS[@]}"; do
+    lipo "$BUILT_BINARY" -verify_arch "$arch" || die "built binary has no $arch slice"
+done
+[ -d "$SPARKLE_SRC" ] || die "Sparkle.framework not found at ${SPARKLE_SRC#"$PROJECT_ROOT"/}.
+SwiftPM should have downloaded it; try: swift package resolve"
 
-echo "==> Copying resource bundles..."
-for bundle in .build/apple/Products/Release/*.bundle; do
+# --- Assemble the bundle (everything that changes it happens before signing) --
+
+echo "==> Assembling $APP_BUNDLE..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Frameworks"
+
+BINARY="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp "$BUILT_BINARY" "$BINARY"
+
+PLIST="$APP_BUNDLE/Contents/Info.plist"
+cp "$RESOURCES_SRC/Info.plist" "$PLIST"
+set_plist() { # key type value
+    "$PLISTBUDDY" -c "Set :$1 $3" "$PLIST" 2>/dev/null \
+        || "$PLISTBUDDY" -c "Add :$1 $2 $3" "$PLIST"
+}
+set_plist CFBundleExecutable string "$APP_NAME"
+set_plist CFBundlePackageType string APPL
+
+cp "$RESOURCES_SRC/maquake.icns" "$APP_BUNDLE/Contents/Resources/"
+
+for bundle in "$PRODUCTS_DIR"/*.bundle; do
     [ -d "$bundle" ] || continue
-    # Skip bundles without Info.plist — they can't be codesigned
-    [ -f "$bundle/Info.plist" ] || [ -f "$bundle/Contents/Info.plist" ] || continue
     name="$(basename "$bundle")"
-    rm -rf "$RESOURCES_DIR/$name"
-    cp -R "$bundle" "$RESOURCES_DIR/$name"
-    echo "    $name"
+    # A bundle without Info.plist can't be signed as a bundle; it would fail
+    # strict verification, so leave it out loudly rather than silently.
+    if [ ! -f "$bundle/Info.plist" ] && [ ! -f "$bundle/Contents/Info.plist" ]; then
+        echo "    warning: skipping $name (no Info.plist)"
+        continue
+    fi
+    ditto "$bundle" "$APP_BUNDLE/Contents/Resources/$name"
+    echo "    resources: $name"
 done
 
-echo "==> Removing stale bundles from app root..."
-for bundle in "$APP_BUNDLE"/*.bundle; do
-    [ -d "$bundle" ] || continue
-    rm -rf "$bundle"
-done
+ditto "$SPARKLE_SRC" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+echo "    framework: Sparkle.framework"
 
-echo "==> Embedding Sparkle.framework..."
-FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
-mkdir -p "$FRAMEWORKS_DIR"
-SPARKLE_SRC=".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
-if [ -d "$SPARKLE_SRC" ]; then
-    rm -rf "$FRAMEWORKS_DIR/Sparkle.framework"
-    cp -R "$SPARKLE_SRC" "$FRAMEWORKS_DIR/Sparkle.framework"
-else
-    echo "WARNING: Sparkle.framework not found at $SPARKLE_SRC"
+if ! otool -l "$BINARY" | grep -q "path @executable_path/../Frameworks "; then
+    install_name_tool -add_rpath "@executable_path/../Frameworks" "$BINARY"
 fi
 
-echo "==> Fixing rpath for embedded frameworks..."
-install_name_tool -add_rpath "@executable_path/../Frameworks" "$BINARY" 2>/dev/null || true
+# --- Sign inside-out and verify ----------------------------------------------
 
-# Check if signing identity is available; fall back to ad-hoc for dev builds
-if security find-identity -v -p codesigning | grep -q "$SIGNING_IDENTITY"; then
-    SIGN_ID="$SIGNING_IDENTITY"
-    SIGN_OPTS="--options runtime"
-    echo "==> Signing (inside-out) with: $SIGN_ID"
-else
-    SIGN_ID="-"
-    SIGN_OPTS=""
-    echo "==> Signing (ad-hoc, Developer ID not found)"
-fi
+echo "==> Signing..."
+sign() {
+    codesign --force --sign "$SIGN_ID" "$@"
+}
 
-# Sign resource bundles in Resources/
 for bundle in "$APP_BUNDLE"/Contents/Resources/*.bundle; do
     [ -d "$bundle" ] || continue
-    codesign --force --sign "$SIGN_ID" "$bundle"
+    sign "$bundle"
 done
 
-# Sign Sparkle components inside-out
-codesign --force --sign "$SIGN_ID" $SIGN_OPTS \
-    "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
-codesign --force --sign "$SIGN_ID" $SIGN_OPTS \
-    "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
-codesign --force --sign "$SIGN_ID" $SIGN_OPTS \
-    "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
-codesign --force --sign "$SIGN_ID" $SIGN_OPTS \
-    "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
-codesign --force --sign "$SIGN_ID" $SIGN_OPTS \
-    "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+SPARKLE_B="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework/Versions/B"
+for component in \
+    "$SPARKLE_B/XPCServices/Installer.xpc" \
+    "$SPARKLE_B/XPCServices/Downloader.xpc" \
+    "$SPARKLE_B/Autoupdate" \
+    "$SPARKLE_B/Updater.app" \
+    "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"; do
+    [ -e "$component" ] || die "expected Sparkle component missing: ${component#"$APP_BUNDLE"/}"
+    sign ${RUNTIME_OPTS[@]+"${RUNTIME_OPTS[@]}"} "$component"
+done
 
-# Sign main app bundle last
-codesign --force --sign "$SIGN_ID" \
-    $SIGN_OPTS \
-    --entitlements "$ENTITLEMENTS" \
-    "$APP_BUNDLE"
+sign ${RUNTIME_OPTS[@]+"${RUNTIME_OPTS[@]}"} --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
 
-codesign --verify --deep --strict "$APP_BUNDLE"
-echo "==> Signed and verified: $APP_BUNDLE"
+codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+echo "==> Built and verified: $APP_BUNDLE"
 
-# Install as Macuake_dev.app to avoid conflicting with brew-installed Macuake.app
-INSTALL_NAME="Macuake_dev"
-echo "==> Installing to /Applications/${INSTALL_NAME}.app..."
-killall "$INSTALL_NAME" 2>/dev/null || true
-sleep 0.3
-rm -rf "/Applications/${INSTALL_NAME}.app"
-cp -R "$APP_BUNDLE" "/Applications/${INSTALL_NAME}.app"
-mv "/Applications/${INSTALL_NAME}.app/Contents/MacOS/Macuake" "/Applications/${INSTALL_NAME}.app/Contents/MacOS/${INSTALL_NAME}"
-/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable ${INSTALL_NAME}" "/Applications/${INSTALL_NAME}.app/Contents/Info.plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string ${INSTALL_NAME}" "/Applications/${INSTALL_NAME}.app/Contents/Info.plist"
-echo "==> Installed: /Applications/${INSTALL_NAME}.app"
+if [ "$INSTALL" -eq 0 ]; then
+    echo "Done (build only; pass --install to install to /Applications)."
+    exit 0
+fi
 
+# --- Install -----------------------------------------------------------------
+
+if pgrep -x "$APP_NAME" >/dev/null; then
+    echo "==> Quitting running $APP_NAME..."
+    pkill -x "$APP_NAME" || true
+    for _ in $(seq 1 50); do
+        pgrep -x "$APP_NAME" >/dev/null || break
+        sleep 0.1
+    done
+    if pgrep -x "$APP_NAME" >/dev/null; then
+        die "$APP_NAME is still running; quit it and run again"
+    fi
+fi
+
+echo "==> Installing to $INSTALL_PATH..."
+rm -rf "$INSTALL_PATH"
+ditto "$APP_BUNDLE" "$INSTALL_PATH"
+codesign --verify --deep --strict --verbose=2 "$INSTALL_PATH"
+echo "==> Installed and verified: $INSTALL_PATH"
 echo "Done."
