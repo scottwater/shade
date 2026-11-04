@@ -77,11 +77,15 @@ fi
 # 2. Find the pinned digest before downloading anything.
 pinned_digest() {
     [ -f "$DIGESTS_FILE" ] || return 0
-    awk -v sha="$SHA" '$1 !~ /^#/ && $1 == sha { print $2; exit }' "$DIGESTS_FILE"
+    awk -v sha="$SHA" '$1 !~ /^#/ && $1 == sha { print $2 }' "$DIGESTS_FILE"
 }
 
 if [ "$MODE" = install ]; then
     EXPECTED="$(pinned_digest)"
+    if [ "$(printf '%s\n' "$EXPECTED" | grep -c .)" -gt 1 ]; then
+        die "${DIGESTS_FILE#"$PROJECT_ROOT"/} has more than one digest for Ghostty $SHA.
+Keep exactly one line for that commit (check which digest you trust) and rerun."
+    fi
     if [ -z "$EXPECTED" ]; then
         die "no pinned GhosttyKit digest for Ghostty $SHA in ${DIGESTS_FILE#"$PROJECT_ROOT"/}.
 Refusing to install an unverified binary. Either build from source:
@@ -146,7 +150,8 @@ fi
 ENTRIES="$WORK_DIR/entries"
 tar -tzf "$TARBALL" >"$ENTRIES" 2>/dev/null || die "$ASSET is not a readable gzip tar archive."
 [ -s "$ENTRIES" ] || die "$ASSET is empty."
-if grep -Ev "^$FRAMEWORK(/|\$)" "$ENTRIES" >/dev/null \
+# Compare the first path component literally (a regex would let '.' match anything).
+if awk -F/ -v fw="$FRAMEWORK" '$1 != fw { bad = 1 } END { exit !bad }' "$ENTRIES" \
     || grep -E '(^|/)\.\.(/|$)' "$ENTRIES" >/dev/null; then
     die "$ASSET has entries outside $FRAMEWORK/; refusing to extract it."
 fi
@@ -160,26 +165,49 @@ mkdir "$STAGE"
 tar -xzf "$TARBALL" -C "$STAGE" || die "could not extract $ASSET."
 STAGED="$STAGE/$FRAMEWORK"
 
-# 6. Check the extracted framework looks like the one build-ghostty.sh makes:
-#    a macOS library with its headers, described by Info.plist.
+# 6. Check the extracted framework against its own Info.plist: every library it
+#    declares must be present with its headers and architectures, and at least
+#    one must be for macOS. Fails closed, naming the first missing piece.
+plist_value() { # KEYPATH -> prints the raw value (an array prints its count)
+    plutil -extract "$1" raw -o - "$STAGED/Info.plist" 2>/dev/null
+}
+plist_type() {
+    plutil -type "$1" "$STAGED/Info.plist" 2>/dev/null
+}
+# A plist-supplied name must be one plain path component inside the framework.
+plain_component() {
+    case "$1" in
+        ""|.|..|*/*) return 1 ;;
+    esac
+}
 check_layout() {
-    local plist="$STAGED/Info.plist" id lib
+    local count i key id lib headers platform archs macos=0
     [ -d "$STAGED" ] || { echo "no $FRAMEWORK directory"; return 1; }
-    plutil -lint -s "$plist" >/dev/null 2>&1 || { echo "missing or invalid Info.plist"; return 1; }
-    id="$(plutil -extract AvailableLibraries.0.LibraryIdentifier raw -o - "$plist" 2>/dev/null)" \
-        || { echo "Info.plist lists no libraries"; return 1; }
-    lib="$(plutil -extract AvailableLibraries.0.LibraryPath raw -o - "$plist" 2>/dev/null)" \
-        || { echo "Info.plist has no LibraryPath"; return 1; }
-    case "$id/$lib" in
-        macos-*/*) ;;
-        *) echo "first library is '$id/$lib', not a macOS library"; return 1 ;;
-    esac
-    case "$id/$lib" in
-        */../*|../*|*/..) echo "Info.plist library path escapes the framework"; return 1 ;;
-    esac
-    [ -f "$STAGED/$id/$lib" ] || { echo "missing $id/$lib"; return 1; }
-    [ -f "$STAGED/$id/Headers/ghostty.h" ] || { echo "missing $id/Headers/ghostty.h"; return 1; }
-    [ -f "$STAGED/$id/Headers/module.modulemap" ] || { echo "missing $id/Headers/module.modulemap"; return 1; }
+    plutil -lint -s "$STAGED/Info.plist" >/dev/null 2>&1 || { echo "missing or invalid Info.plist"; return 1; }
+    [ "$(plist_type AvailableLibraries)" = array ] || { echo "Info.plist has no AvailableLibraries array"; return 1; }
+    count="$(plist_value AvailableLibraries)"
+    [ "${count:-0}" -gt 0 ] || { echo "Info.plist lists no libraries"; return 1; }
+
+    for ((i = 0; i < count; i++)); do
+        key="AvailableLibraries.$i"
+        id="$(plist_value "$key.LibraryIdentifier")" || { echo "library $i has no LibraryIdentifier"; return 1; }
+        lib="$(plist_value "$key.LibraryPath")" || { echo "library $id has no LibraryPath"; return 1; }
+        headers="$(plist_value "$key.HeadersPath")" || { echo "library $id has no HeadersPath"; return 1; }
+        platform="$(plist_value "$key.SupportedPlatform")" || { echo "library $id has no SupportedPlatform"; return 1; }
+        [ "$(plist_type "$key.SupportedArchitectures")" = array ] \
+            || { echo "library $id has no SupportedArchitectures"; return 1; }
+        archs="$(plist_value "$key.SupportedArchitectures")"
+        [ "${archs:-0}" -gt 0 ] || { echo "library $id has empty SupportedArchitectures"; return 1; }
+        plain_component "$id" && plain_component "$lib" && plain_component "$headers" \
+            || { echo "library '$id' has a path that escapes the framework"; return 1; }
+        [ -d "$STAGED/$id" ] || { echo "missing declared library directory $id"; return 1; }
+        [ -f "$STAGED/$id/$lib" ] || { echo "missing $id/$lib"; return 1; }
+        [ -d "$STAGED/$id/$headers" ] || { echo "missing $id/$headers"; return 1; }
+        [ -f "$STAGED/$id/$headers/ghostty.h" ] || { echo "missing $id/$headers/ghostty.h"; return 1; }
+        [ -f "$STAGED/$id/$headers/module.modulemap" ] || { echo "missing $id/$headers/module.modulemap"; return 1; }
+        [ "$platform" = macos ] && macos=1
+    done
+    [ "$macos" = 1 ] || { echo "Info.plist declares no macos library"; return 1; }
 }
 if ! problem="$(check_layout)"; then
     die "$ASSET doesn't have the expected $FRAMEWORK layout ($problem). Nothing was installed."
