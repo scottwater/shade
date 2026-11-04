@@ -420,6 +420,8 @@ final class WindowController: ObservableObject {
             }
 
             tabManager.focusTerminalInActiveTab()
+            // Last, so a deferred clipboard prompt opens after focus has settled.
+            panel.isPresented = true
         }
 
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -427,6 +429,7 @@ final class WindowController: ObservableObject {
 
     func hide() {
         guard state == .visible else { return }
+        panel.isPresented = false
 
         if UserDefaults.standard.bool(forKey: "disableAnimation") {
             state = .hidden

@@ -302,6 +302,74 @@ struct ClipboardRequestRoutingTests {
         #expect(h.backend.pendingClipboardRequest == nil)
     }
 
+    /// Puts the harness's pane in a quake panel that is ordered in but not presented,
+    /// which is how WindowController leaves it after hide().
+    private func hostInHiddenPanel(_ h: Harness) -> (TerminalPanel, GhosttyTerminalView) {
+        let panel = TerminalPanel(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [], backing: .buffered, defer: true)
+        panel.contentView = NSView(frame: panel.contentRect(forFrameRect: panel.frame))
+        panel.contentView?.addSubview(h.backend.view)
+        panel.isPresented = false
+        h.backend.clipboardPresenter = nil // use the terminal view's sheet
+        return (panel, h.backend.focusableView as! GhosttyTerminalView)
+    }
+
+    /// Lets blocks already queued on the main queue run.
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test func prompt_hiddenPanel_waitsUntilShown() async {
+        let h = Harness()
+        h.confirmationKind = GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ
+        let (panel, view) = hostInHiddenPanel(h)
+        h.setClipboard("secret")
+        _ = h.read(state: fakeState(5))
+        #expect(view.isClipboardConfirmationDeferred)
+        #expect(view.clipboardAlert == nil)
+        #expect(h.backend.pendingClipboardRequest != nil)
+
+        panel.isPresented = true
+        await drainMainQueue()
+        #expect(!view.isClipboardConfirmationDeferred)
+        #expect(view.clipboardAlert != nil)
+
+        // Closing the pane denies once and takes the sheet down.
+        h.backend.terminate()
+        #expect(view.clipboardAlert == nil)
+        #expect(h.replies.filter(\.confirmed) == [Reply(text: "", state: fakeState(5), confirmed: true)])
+    }
+
+    @Test func prompt_closedWhileDeferred_deniesOnce() async {
+        let h = Harness()
+        h.confirmationKind = GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ
+        let (panel, view) = hostInHiddenPanel(h)
+        h.setClipboard("secret")
+        _ = h.read(state: fakeState(6))
+        h.backend.terminate()
+        #expect(!view.isClipboardConfirmationDeferred)
+        #expect(h.replies.filter(\.confirmed) == [Reply(text: "", state: fakeState(6), confirmed: true)])
+
+        // Showing the panel later must not resurrect the prompt.
+        panel.isPresented = true
+        await drainMainQueue()
+        #expect(view.clipboardAlert == nil)
+        #expect(h.replies.count == 2)
+    }
+
+    @Test func panel_isPresented_tracksShowAndHide() async {
+        UserDefaults.standard.set(true, forKey: "disableAnimation")
+        defer { UserDefaults.standard.removeObject(forKey: "disableAnimation") }
+        let wc = WindowController()
+        #expect(!wc.panel.isPresented)
+        wc.show()
+        await drainMainQueue()
+        #expect(wc.panel.isPresented == (wc.state == .visible))
+        wc.hide()
+        #expect(!wc.panel.isPresented)
+    }
+
     @Test func prompt_buttonsMapToDecisions() {
         #expect(GhosttyTerminalView.clipboardDecision(for: .paste, response: .alertFirstButtonReturn) == .approve)
         #expect(GhosttyTerminalView.clipboardDecision(for: .paste, response: .alertSecondButtonReturn) == .deny)

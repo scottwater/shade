@@ -1,6 +1,16 @@
 import AppKit
 
 final class TerminalPanel: NSPanel {
+    /// Whether the panel is on screen for the user. Hiding slides the content away but leaves
+    /// the window ordered in, so `isVisible` stays true while the panel is hidden.
+    /// WindowController keeps this in step with its state.
+    var isPresented = false {
+        didSet {
+            guard isPresented, !oldValue else { return }
+            NotificationCenter.default.post(name: .terminalPanelDidPresent, object: self)
+        }
+    }
+
     override init(
         contentRect: NSRect,
         styleMask style: NSWindow.StyleMask,
@@ -63,4 +73,5 @@ final class TerminalPanel: NSPanel {
 extension Notification.Name {
     static let panelDidResignKey = Notification.Name("macuake.panelDidResignKey")
     static let macuakeSplitRequest = Notification.Name("macuake.splitRequest")
+    static let terminalPanelDidPresent = Notification.Name("macuake.terminalPanelDidPresent")
 }

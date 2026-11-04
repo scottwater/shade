@@ -379,15 +379,18 @@ final class GhosttyTerminalView: NSView {
 
     /// Shows a clipboard prompt as a sheet on this pane's window and reports the answer to
     /// the backend. A pane outside any window cannot show one, so its request is denied.
-    /// While the panel is hidden the prompt waits until the panel next becomes key.
+    /// While the quake panel is hidden the prompt waits until the panel is next shown.
     func presentClipboardConfirmation(_ request: ClipboardConfirmationRequest) {
         guard let window else {
             backend?.resolveClipboardRequest(id: request.id, decision: .deny)
             return
         }
-        guard window.isVisible else {
+        guard Self.isOnScreen(window) else {
+            removeClipboardPresentationObserver()
+            // The quake panel announces when it is shown; other windows become key when they are.
+            let name: Notification.Name = window is TerminalPanel ? .terminalPanelDidPresent : NSWindow.didBecomeKeyNotification
             clipboardPresentationObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+                forName: name, object: window, queue: .main
             ) { [weak self] _ in
                 self?.removeClipboardPresentationObserver()
                 self?.presentClipboardConfirmation(request)
@@ -413,8 +416,17 @@ final class GhosttyTerminalView: NSView {
         alert.window.sheetParent?.endSheet(alert.window, returnCode: .abort)
     }
 
-    private var clipboardAlert: NSAlert?
+    private(set) var clipboardAlert: NSAlert?
     private var clipboardPresentationObserver: NSObjectProtocol?
+
+    /// Whether a prompt is waiting for this pane's window to be shown.
+    var isClipboardConfirmationDeferred: Bool { clipboardPresentationObserver != nil }
+
+    /// The quake panel stays ordered in while hidden, so it reports its own presented state.
+    private static func isOnScreen(_ window: NSWindow) -> Bool {
+        if let panel = window as? TerminalPanel { return panel.isPresented }
+        return window.isVisible
+    }
 
     private func removeClipboardPresentationObserver() {
         if let observer = clipboardPresentationObserver {
