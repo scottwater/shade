@@ -12,7 +12,7 @@ final class MCPHTTPServer {
     private let port: UInt16
     private var listeners: [NWEndpoint.Host: NWListener] = [:]
     private var mcpServer: Server?
-    private var transport: StatelessHTTPServerTransport?
+    fileprivate var transport: StatelessHTTPServerTransport?
     private weak var controlServer: ControlServer?
     private let tokenStore: MCPAuthToken
     private var isRunning = false
@@ -20,12 +20,18 @@ final class MCPHTTPServer {
     private static let maxRestartAttempts = 5
     private var restartBudget = MCPListenerRestartBudget(maxAttempts: MCPHTTPServer.maxRestartAttempts)
 
-    nonisolated static let defaultPort: UInt16 = 19876
+    /// Seconds a connection may go without receiving a byte before it gets 408 and is closed.
+    private let readTimeout: TimeInterval
 
-    init(controlServer: ControlServer, port: UInt16 = MCPHTTPServer.defaultPort, tokenStore: MCPAuthToken? = nil) {
+    nonisolated static let defaultPort: UInt16 = 19876
+    nonisolated static let defaultReadTimeout: TimeInterval = 15
+
+    init(controlServer: ControlServer, port: UInt16 = MCPHTTPServer.defaultPort, tokenStore: MCPAuthToken? = nil,
+         readTimeout: TimeInterval = MCPHTTPServer.defaultReadTimeout) {
         self.controlServer = controlServer
         self.port = port
         self.tokenStore = tokenStore ?? .shared
+        self.readTimeout = readTimeout
     }
 
     func start() {
@@ -155,6 +161,7 @@ final class MCPHTTPServer {
 
     private func configure(_ listener: NWListener, host: NWEndpoint.Host) {
         let capturedPort = port
+        let readTimeout = readTimeout
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             switch state {
             case .ready:
@@ -183,8 +190,7 @@ final class MCPHTTPServer {
                 connection.cancel()
                 return
             }
-            connection.start(queue: .global())
-            MCPHTTPServer.receiveHTTP(connection, server: self)
+            MCPHTTPConnection(connection, server: self, readTimeout: readTimeout).start()
         }
     }
 
@@ -209,88 +215,6 @@ final class MCPHTTPServer {
 
     // MARK: - HTTP request handling (nonisolated static to avoid actor isolation in NW callbacks)
 
-    /// Maximum request size to prevent abuse (1 MB).
-    private static let maxRequestSize = 1_048_576
-
-    private nonisolated static func receiveHTTP(_ connection: NWConnection, server: MCPHTTPServer?, accumulated: Data = Data()) {
-        let remaining = maxRequestSize - accumulated.count
-        guard remaining > 0 else {
-            let resp = "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            connection.send(content: resp.data(using: .utf8), completion: .contentProcessed { _ in connection.cancel() })
-            return
-        }
-        connection.receive(minimumIncompleteLength: 1, maximumLength: min(65536, remaining)) { data, _, isComplete, error in
-            guard let data, !data.isEmpty else {
-                connection.cancel()
-                return
-            }
-
-            let buffer = accumulated + data
-
-            guard let parsed = parseHTTPRequest(buffer) else {
-                if isComplete {
-                    // Connection closed without valid HTTP
-                    print("MCPHTTPServer: failed to parse HTTP request (\(buffer.count) bytes)")
-                    let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    connection.send(content: resp.data(using: .utf8), completion: .contentProcessed { _ in connection.cancel() })
-                } else {
-                    // Incomplete data — read more
-                    receiveHTTP(connection, server: server, accumulated: buffer)
-                }
-                return
-            }
-
-            // Check if body is complete per Content-Length
-            if let clStr = parsed.headers.first(where: { $0.key.lowercased() == "content-length" })?.value,
-               let cl = Int(clStr),
-               let body = parsed.body, body.count < cl {
-                // Need more body data
-                receiveHTTP(connection, server: server, accumulated: buffer)
-                return
-            }
-
-            // Payloads are never logged: request and response bodies can carry the
-            // token (or terminal output that contains it). Only sizes are printed.
-            #if DEBUG
-            print("MCPHTTPServer: \(parsed.method) \(parsed.path) (\(parsed.body?.count ?? 0) body bytes)")
-            for (key, value) in parsed.headers {
-                print("MCPHTTPServer:   \(key): \(redactedHeaderValue(key: key, value: value))")
-            }
-            #endif
-
-            if parsed.path != "/mcp" {
-                let body = "{\"error\":\"Not Found\"}"
-                let resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-                connection.send(content: resp.data(using: .utf8), completion: .contentProcessed { _ in
-                    connection.cancel()
-                })
-                return
-            }
-
-            let httpRequest = HTTPRequest(
-                method: parsed.method,
-                headers: parsed.headers,
-                body: parsed.body
-            )
-
-            Task { @MainActor in
-                guard let server, let transport = server.transport else {
-                    connection.cancel()
-                    return
-                }
-                if let denied = server.authorizationFailure(headers: parsed.headers) {
-                    sendHTTPResponse(denied, on: connection)
-                    return
-                }
-                let response = await transport.handleRequest(httpRequest)
-                #if DEBUG
-                print("MCPHTTPServer: response \(response.statusCode) (\(response.bodyData?.count ?? 0) body bytes)")
-                #endif
-                sendHTTPResponse(response, on: connection)
-            }
-        }
-    }
-
     /// Header values that carry credentials are replaced before any logging.
     nonisolated static func redactedHeaderValue(key: String, value: String) -> String {
         switch key.lowercased() {
@@ -299,83 +223,40 @@ final class MCPHTTPServer {
         }
     }
 
-    // MARK: - Minimal HTTP parser (nonisolated)
-
-    private struct ParsedHTTP: Sendable {
-        let method: String
-        let path: String
-        let headers: [String: String]
-        let body: Data?
-    }
-
-    private nonisolated static func parseHTTPRequest(_ data: Data) -> ParsedHTTP? {
-        guard let raw = String(data: data, encoding: .utf8) else { return nil }
-
-        let parts = raw.components(separatedBy: "\r\n\r\n")
-        guard !parts.isEmpty else { return nil }
-
-        let headerSection = parts[0]
-        let bodyString = parts.count > 1 ? parts[1...].joined(separator: "\r\n\r\n") : nil
-
-        let lines = headerSection.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-
-        let tokens = requestLine.split(separator: " ", maxSplits: 2)
-        guard tokens.count >= 2 else { return nil }
-
-        let method = String(tokens[0])
-        let fullPath = String(tokens[1])
-        let path = fullPath.split(separator: "?").first.map(String.init) ?? fullPath
-
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() {
-            if let colonIndex = line.firstIndex(of: ":") {
-                let key = String(line[line.startIndex..<colonIndex]).trimmingCharacters(in: .whitespaces)
-                let value = String(line[line.index(after: colonIndex)...]).trimmingCharacters(in: .whitespaces)
-                headers[key] = value
-            }
-        }
-
-        var body: Data? = nil
-        if let bodyString, !bodyString.isEmpty {
-            body = bodyString.data(using: .utf8)
-        }
-
-        return ParsedHTTP(method: method, path: path, headers: headers, body: body)
-    }
-
     // MARK: - HTTP response writer (nonisolated)
 
-    private nonisolated static func sendHTTPResponse(_ response: HTTPResponse, on connection: NWConnection) {
-        let statusLine: String
-        switch response.statusCode {
-        case 200: statusLine = "HTTP/1.1 200 OK"
-        case 202: statusLine = "HTTP/1.1 202 Accepted"
-        case 400: statusLine = "HTTP/1.1 400 Bad Request"
-        case 401: statusLine = "HTTP/1.1 401 Unauthorized"
-        case 403: statusLine = "HTTP/1.1 403 Forbidden"
-        case 404: statusLine = "HTTP/1.1 404 Not Found"
-        case 405: statusLine = "HTTP/1.1 405 Method Not Allowed"
-        case 500: statusLine = "HTTP/1.1 500 Internal Server Error"
-        default:  statusLine = "HTTP/1.1 \(response.statusCode) Error"
+    nonisolated static func statusLine(for statusCode: Int) -> String {
+        let reason: String
+        switch statusCode {
+        case 200: reason = "OK"
+        case 202: reason = "Accepted"
+        case 400: reason = "Bad Request"
+        case 401: reason = "Unauthorized"
+        case 403: reason = "Forbidden"
+        case 404: reason = "Not Found"
+        case 405: reason = "Method Not Allowed"
+        case 408: reason = "Request Timeout"
+        case 413: reason = "Payload Too Large"
+        case 431: reason = "Request Header Fields Too Large"
+        case 500: reason = "Internal Server Error"
+        default:  reason = "Error"
         }
+        return "HTTP/1.1 \(statusCode) \(reason)"
+    }
 
+    nonisolated static func sendHTTPResponse(_ response: HTTPResponse, on connection: NWConnection) {
         let bodyData = response.bodyData
         var responseHeaders = response.headers
         responseHeaders["Connection"] = "close"
-        if let bodyData {
-            responseHeaders["Content-Length"] = "\(bodyData.count)"
-        } else {
-            responseHeaders["Content-Length"] = "0"
-        }
+        responseHeaders["Content-Length"] = "\(bodyData?.count ?? 0)"
 
-        var headerString = statusLine + "\r\n"
+        var headerString = statusLine(for: response.statusCode) + "\r\n"
         for (key, value) in responseHeaders {
             headerString += "\(key): \(value)\r\n"
         }
         headerString += "\r\n"
 
-        var responseData = headerString.data(using: .utf8) ?? Data()
+        var responseData = Data(headerString.utf8)
         if let bodyData {
             responseData.append(bodyData)
         }
@@ -603,5 +484,152 @@ struct MCPListenerRestartBudget {
 
     mutating func resetAll() {
         attempts = [:]
+    }
+}
+
+/// Reads one request from an accepted connection, then answers it and closes.
+///
+/// Bytes are buffered by `MCPHTTPRequestReader`. Once the header section is complete
+/// the auth gate runs; a refused request is answered without reading its body. Only a
+/// complete, authorized request reaches the MCP transport. Every received byte restarts
+/// an inactivity deadline, so an incomplete request cannot hold the connection open.
+///
+/// All mutable state is confined to `queue`, which is also the connection's queue.
+private final class MCPHTTPConnection: @unchecked Sendable {
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "macuake.mcp.connection")
+    private weak var server: MCPHTTPServer?
+    private let readTimeout: TimeInterval
+    private var reader = MCPHTTPRequestReader()
+    private var deadline: DispatchWorkItem?
+    private var finished = false
+
+    init(_ connection: NWConnection, server: MCPHTTPServer?, readTimeout: TimeInterval) {
+        self.connection = connection
+        self.server = server
+        self.readTimeout = readTimeout
+    }
+
+    func start() {
+        queue.async { [self] in
+            armDeadline()
+            connection.start(queue: queue)
+            receiveNext()
+        }
+    }
+
+    private func receiveNext() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
+            guard !finished else { return }
+            if let data, !data.isEmpty {
+                armDeadline()
+                let step = reader.receive(data)
+                if step == .needMoreData, isComplete {
+                    process(reader.receiveEOF())
+                } else {
+                    process(step)
+                }
+            } else if isComplete {
+                process(reader.receiveEOF())
+            } else if error != nil {
+                close()
+            } else {
+                receiveNext()
+            }
+        }
+    }
+
+    private func process(_ step: MCPHTTPRequestReader.Step) {
+        switch step {
+        case .needMoreData:
+            receiveNext()
+        case .closed:
+            close()
+        case .reject(let rejection):
+            print("MCPHTTPServer: rejected request (\(rejection.statusCode)): \(rejection.message)")
+            respond(.error(statusCode: rejection.statusCode, .invalidRequest(rejection.message)))
+        case .head(let head):
+            guard head.path == "/mcp" else {
+                respond(.error(statusCode: 404, .invalidRequest("Not Found")))
+                return
+            }
+            authorize(head)
+        case .message(let head, let body):
+            dispatch(head, body: body)
+        }
+    }
+
+    /// Runs the auth gate on the headers alone, before any body byte is read.
+    private func authorize(_ head: MCPHTTPRequestHead) {
+        let server = self.server
+        Task { @MainActor in
+            guard let server, server.transport != nil else {
+                self.queue.async { self.close() }
+                return
+            }
+            let denied = server.authorizationFailure(headers: head.headers)
+            self.queue.async {
+                guard !self.finished else { return }
+                if let denied {
+                    self.respond(denied)
+                } else {
+                    // Body bytes may have arrived together with the headers.
+                    self.process(self.reader.receive(Data()))
+                }
+            }
+        }
+    }
+
+    private func dispatch(_ head: MCPHTTPRequestHead, body: Data) {
+        cancelDeadline() // the request is complete; tool calls may take longer than the read limit
+        // Payloads are never logged: request and response bodies can carry the
+        // token (or terminal output that contains it). Only sizes are printed.
+        #if DEBUG
+        print("MCPHTTPServer: \(head.method) \(head.path) (\(body.count) body bytes)")
+        for (key, value) in head.headers {
+            print("MCPHTTPServer:   \(key): \(MCPHTTPServer.redactedHeaderValue(key: key, value: value))")
+        }
+        #endif
+        let request = HTTPRequest(method: head.method, headers: head.headers, body: body.isEmpty ? nil : body)
+        let server = self.server
+        Task { @MainActor in
+            guard let server, let transport = server.transport else {
+                self.queue.async { self.close() }
+                return
+            }
+            let response = await transport.handleRequest(request)
+            #if DEBUG
+            print("MCPHTTPServer: response \(response.statusCode) (\(response.bodyData?.count ?? 0) body bytes)")
+            #endif
+            self.queue.async { self.respond(response) }
+        }
+    }
+
+    private func respond(_ response: HTTPResponse) {
+        guard !finished else { return }
+        finished = true
+        cancelDeadline()
+        MCPHTTPServer.sendHTTPResponse(response, on: connection)
+    }
+
+    private func close() {
+        guard !finished else { return }
+        finished = true
+        cancelDeadline()
+        connection.cancel()
+    }
+
+    private func armDeadline() {
+        deadline?.cancel()
+        let item = DispatchWorkItem { [self] in
+            respond(.error(statusCode: 408, .invalidRequest("Timed out waiting for the request")))
+        }
+        deadline = item
+        queue.asyncAfter(deadline: .now() + readTimeout, execute: item)
+    }
+
+    private func cancelDeadline() {
+        deadline?.cancel()
+        deadline = nil
     }
 }

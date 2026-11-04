@@ -196,6 +196,12 @@ private func mode(of path: String) -> mode_t {
         #expect(MCPHTTPServer.redactedHeaderValue(key: "Content-Type", value: "application/json") == "application/json")
     }
 
+    @Test func statusLinesCoverReaderRejections() {
+        #expect(MCPHTTPServer.statusLine(for: 408) == "HTTP/1.1 408 Request Timeout")
+        #expect(MCPHTTPServer.statusLine(for: 413) == "HTTP/1.1 413 Payload Too Large")
+        #expect(MCPHTTPServer.statusLine(for: 431) == "HTTP/1.1 431 Request Header Fields Too Large")
+    }
+
     @Test func restartBudgetIsTrackedPerHost() {
         let v4 = NWEndpoint.Host.ipv4(.loopback)
         let v6 = NWEndpoint.Host.ipv6(.loopback)
@@ -240,6 +246,12 @@ private func mode(of path: String) -> mode_t {
 /// Sends a raw HTTP request (so Host and other headers can be spoofed) and returns the
 /// status code, or nil when the connection fails or is closed without a response.
 private func rawHTTPStatus(host: NWEndpoint.Host, port: UInt16, request: String) async -> Int? {
+    await rawHTTPStatus(host: host, port: port, chunks: [Data(request.utf8)])
+}
+
+/// Sends `chunks` as separate writes, `gap` apart, while already reading the response,
+/// so a server that answers before the whole request is sent is observed.
+private func rawHTTPStatus(host: NWEndpoint.Host, port: UInt16, chunks: [Data], gap: TimeInterval = 0.1) async -> Int? {
     let connection = NWConnection(host: host, port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
     let queue = DispatchQueue(label: "mcp-test-client")
     let response: Data? = await withCheckedContinuation { continuation in
@@ -260,7 +272,12 @@ private func rawHTTPStatus(host: NWEndpoint.Host, port: UInt16, request: String)
         connection.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                connection.send(content: request.data(using: .utf8), completion: .contentProcessed { _ in receive() })
+                receive()
+                for (i, chunk) in chunks.enumerated() {
+                    queue.asyncAfter(deadline: .now() + gap * Double(i)) {
+                        connection.send(content: chunk, completion: .contentProcessed { _ in })
+                    }
+                }
             case .failed, .cancelled:
                 finish(buffer.isEmpty ? nil : buffer)
             case .waiting:
@@ -311,7 +328,8 @@ private func lanIPv4Address() -> String? {
 @Suite(.serialized)
 struct MCPHTTPServerAuthTests {
 
-    private func withServer(_ body: (MCPHTTPServer, MCPAuthToken, UInt16) async throws -> Void) async throws {
+    private func withServer(readTimeout: TimeInterval = MCPHTTPServer.defaultReadTimeout,
+                            _ body: (MCPHTTPServer, MCPAuthToken, UInt16) async throws -> Void) async throws {
         let previous = UserDefaults.standard.string(forKey: MCPAccess.defaultsKey)
         UserDefaults.standard.set(MCPAccess.enabledValue, forKey: MCPAccess.defaultsKey)
         defer { UserDefaults.standard.set(previous, forKey: MCPAccess.defaultsKey) }
@@ -319,7 +337,7 @@ struct MCPHTTPServerAuthTests {
         let port = UInt16.random(in: 20000...29999)
         let store = MCPAuthToken(directory: makeTempDirectory())
         let control = ControlServer(windowController: WindowController(), socketPath: "/dev/null", startImmediately: false)
-        let server = MCPHTTPServer(controlServer: control, port: port, tokenStore: store)
+        let server = MCPHTTPServer(controlServer: control, port: port, tokenStore: store, readTimeout: readTimeout)
         server.start()
         defer { server.stop() }
         try await Task.sleep(for: .milliseconds(300)) // let the listeners become ready
@@ -383,6 +401,60 @@ struct MCPHTTPServerAuthTests {
             let status = await rawHTTPStatus(host: NWEndpoint.Host(lan), port: port,
                                              request: initializeRequest(port: port, hostHeader: "127.0.0.1:\(port)", authorization: auth))
             #expect(status == nil)
+        }
+    }
+
+    // MARK: Request buffering
+
+    /// Splits a request string into its header section and body.
+    private func headerAndBody(_ request: String) -> (Data, Data) {
+        let data = Data(request.utf8)
+        let end = data.range(of: Data("\r\n\r\n".utf8))!.upperBound
+        return (Data(data.prefix(end)), Data(data.suffix(from: end))) // rebased to index 0
+    }
+
+    @Test func headersAndBodySentSeparatelyAreHandled() async throws {
+        try await withServer { _, store, port in
+            let (head, body) = headerAndBody(initializeRequest(port: port, authorization: "Bearer \(try store.current())"))
+            let split = body.count / 2
+            let status = await rawHTTPStatus(host: "127.0.0.1", port: port,
+                                             chunks: [head, body.prefix(split), body.suffix(from: split)])
+            #expect(status == 200)
+        }
+    }
+
+    @Test func unauthorizedRequestIsRefusedBeforeItsBodyIsSent() async throws {
+        try await withServer { _, _, port in
+            let (head, _) = headerAndBody(initializeRequest(port: port, authorization: "Bearer nope"))
+            // The body never arrives; only an auth decision made on the headers can answer.
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, chunks: [head]) == 401)
+        }
+    }
+
+    @Test func chunkedRequestIsRejected() async throws {
+        try await withServer { _, store, port in
+            let request = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(try store.current())\r\n"
+                + "Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: request) == 400)
+        }
+    }
+
+    @Test func oversizedContentLengthIsRejected() async throws {
+        try await withServer { _, store, port in
+            let request = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(try store.current())\r\n"
+                + "Content-Length: \(MCPHTTPRequestReader.defaultMaxBodyBytes + 1)\r\n\r\n"
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: request) == 413)
+        }
+    }
+
+    @Test func incompleteRequestTimesOut() async throws {
+        try await withServer(readTimeout: 0.3) { _, store, port in
+            let (head, body) = headerAndBody(initializeRequest(port: port, authorization: "Bearer \(try store.current())"))
+            let started = Date()
+            // Authorized headers and half the body, then silence.
+            let status = await rawHTTPStatus(host: "127.0.0.1", port: port, chunks: [head + body.prefix(body.count / 2)])
+            #expect(status == 408)
+            #expect(Date().timeIntervalSince(started) < 3)
         }
     }
 }
