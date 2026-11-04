@@ -10,11 +10,12 @@ GHOSTTY_DIR="$PROJECT_ROOT/vendor/ghostty"
 XCFRAMEWORK_DIR="$GHOSTTY_DIR/macos/GhosttyKit.xcframework"
 CACHE_FILE="$PROJECT_ROOT/.ghostty-build-sha"
 
-if [ ! -d "$GHOSTTY_DIR/.git" ] && [ ! -f "$GHOSTTY_DIR/.git" ]; then
-    echo "Error: vendor/ghostty submodule not found."
-    echo "Run: git submodule update --init vendor/ghostty"
-    exit 1
-fi
+# shellcheck source=scripts/ghostty-submodule.sh
+. "$SCRIPT_DIR/ghostty-submodule.sh"
+
+# Check the submodule is initialized at the pinned commit (GHOSTTY_ALLOW_UNPINNED=1
+# to build another commit, e.g. while bumping it).
+CURRENT_SHA="$(ghostty_submodule_sha "$PROJECT_ROOT")" || exit 1
 
 ZIG_015="$(brew --prefix zig@0.15 2>/dev/null)/bin/zig"
 if [ -x "$ZIG_015" ]; then
@@ -23,9 +24,6 @@ elif ! command -v zig &>/dev/null; then
     echo "Error: zig 0.15.x not found. Install with: brew install zig@0.15"
     exit 1
 fi
-
-# Get current submodule SHA
-CURRENT_SHA=$(cd "$GHOSTTY_DIR" && git rev-parse HEAD)
 
 # Check cache
 if [ -f "$CACHE_FILE" ] && [ -d "$XCFRAMEWORK_DIR" ]; then
