@@ -234,7 +234,7 @@
         </details>
         <details class="faq-item">
           <summary>How do I use the MCP server?</summary>
-          <p>Add to Claude Code: <code>claude mcp add macuake http://localhost:19876/mcp</code>. Works with any MCP client. 17 tools for full terminal control.</p>
+          <p>It is off by default. Turn it on in Settings &rarr; API, then add it to Claude Code with the access token from <code>~/Library/Application Support/macuake/mcp-token</code>: <code>claude mcp add --transport http macuake http://127.0.0.1:19876/mcp --header "Authorization: Bearer &lt;token&gt;"</code>. Works with any MCP client. 17 tools for full terminal control.</p>
         </details>
         <details class="faq-item">
           <summary>What&rsquo;s the performance impact?</summary>

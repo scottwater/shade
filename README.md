@@ -65,11 +65,20 @@ echo '{"action":"state"}' | nc -U /tmp/macuake.sock
 
 ## MCP Server
 
+The MCP server is **off by default**. An MCP client with access can read terminal output and run commands as you, so turn it on only if you need it.
+
+1. Open Settings → API and set **MCP server** to **Enabled**. The server starts right away and listens only on this Mac's loopback addresses (`127.0.0.1` and `::1`, port 19876).
+2. macuake creates a random access token in `~/Library/Application Support/macuake/mcp-token`. Only your user account can read the file (mode `0600`). Use **Copy Token** in Settings, or read the file.
+3. Clients must send the token on every request as `Authorization: Bearer <token>`. Requests without it get `401 Unauthorized`.
+
 Add to Claude Code:
 
 ```bash
-claude mcp add --transport http macuake http://localhost:19876/mcp
+claude mcp add --transport http macuake http://127.0.0.1:19876/mcp \
+  --header "Authorization: Bearer $(cat ~/Library/Application\ Support/macuake/mcp-token)"
 ```
+
+**Rotate Token** in Settings replaces the token right away, and clients using the old one are rejected from their next request. Setting MCP server to **Disabled** stops the listener at once. If you are upgrading, an older "Ask on first request" setting now counts as disabled, and clients you had already set up need the token added.
 
 17 tools available: `state`, `list`, `toggle`, `show`, `hide`, `pin`, `unpin`, `new_tab`, `focus`, `close_session`, `execute`, `read`, `paste`, `control_char`, `clear`, `split`, `set_appearance`.
 

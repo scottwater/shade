@@ -165,3 +165,17 @@ Supported keys: `c` (Ctrl+C), `d` (Ctrl+D), `z` (Ctrl+Z), `a`, `e`, `k`, `l`, `u
 {"ok":false, "error":"missing command"}
 {"ok":false, "error":"unknown action: foo"}
 ```
+
+## MCP over HTTP
+
+The same actions are available as MCP tools at `http://127.0.0.1:19876/mcp` (snake_case names such as `close_session`, `control_char`). The MCP server is off by default; enable it in Settings → API.
+
+Every HTTP request must carry `Authorization: Bearer <token>`. The token lives in `~/Library/Application Support/macuake/mcp-token`, a file only your user can read (mode `0600`). Settings → API can copy or rotate it.
+
+| Status | Meaning |
+|--------|---------|
+| `401` | Token missing or wrong (including a token that has since been rotated) |
+| `403` | MCP is disabled in Settings |
+| `421` | `Host` header is not a loopback name (DNS-rebinding protection) |
+
+The listener binds to `127.0.0.1` and `::1` only and refuses connections from any other address.
