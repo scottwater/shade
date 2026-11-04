@@ -13,17 +13,14 @@ set -euo pipefail
 #                  replace /Applications/Macuake_dev.app with it. The _dev name
 #                  keeps it apart from a Homebrew-installed Macuake.app.
 #
-# Signing: uses the Developer ID identity below (override with SIGNING_IDENTITY,
-# a name or SHA-1 from `security find-identity -v -p codesigning`)
-# with the hardened runtime when it is in the keychain. If the default identity
-# is missing, the app is signed ad-hoc, which runs on this Mac only. If
-# SIGNING_IDENTITY is set explicitly and missing, the build fails.
+# Signing: ad-hoc by default, which runs on this Mac only. To sign with a
+# Developer ID and the hardened runtime, set SIGNING_IDENTITY to a name or SHA-1
+# from `security find-identity -v -p codesigning`; if that identity is missing
+# from the keychain, the build fails.
 #
 # Prerequisites: full Xcode with a Swift 6.x toolchain, and
 # vendor/ghostty/macos/GhosttyKit.xcframework (see the error message for how to
 # get it). Sparkle is fetched by SwiftPM.
-
-DEFAULT_SIGNING_IDENTITY="Developer ID Application: Denti.AI Technology Inc (45N4N4R4C3)"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -132,14 +129,14 @@ if [ -n "${SIGNING_IDENTITY:-}" ]; then
         || die "SIGNING_IDENTITY '$SIGNING_IDENTITY' is not a valid codesigning identity in the keychain.
 List them with: security find-identity -v -p codesigning"
     SIGN_ID="$SIGNING_IDENTITY"
-elif security find-identity -v -p codesigning | grep -qF "\"$DEFAULT_SIGNING_IDENTITY\""; then
-    SIGN_ID="$DEFAULT_SIGNING_IDENTITY"
 else
+    # Never pick an identity from the keychain unasked: a machine that also
+    # holds upstream's Developer ID would otherwise sign the fork as upstream.
     SIGN_ID="-"
 fi
 if [ "$SIGN_ID" = "-" ]; then
     RUNTIME_OPTS=()
-    echo "==> Signing mode: ad-hoc (no Developer ID identity found); runs on this Mac only"
+    echo "==> Signing mode: ad-hoc (set SIGNING_IDENTITY to sign with a Developer ID); runs on this Mac only"
 else
     RUNTIME_OPTS=(--options runtime)
     echo "==> Signing mode: $SIGN_ID (hardened runtime)"
@@ -271,7 +268,8 @@ fi
 # --- Install -----------------------------------------------------------------
 
 # Quit the installed copy the normal way so it can ask about running work.
-# It is addressed by path because a Homebrew Macuake may share its bundle id.
+# It is addressed by path, so the quit reaches this _dev copy and never another
+# Macuake.app (the fork's own build or upstream's) that may also be running.
 # Never force-kill: if it is still running (the quit was cancelled, or this
 # terminal isn't allowed to send it Apple Events), stop and let the user decide.
 if pgrep -x "$APP_NAME" >/dev/null; then
