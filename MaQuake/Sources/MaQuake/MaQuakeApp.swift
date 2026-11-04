@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.syncMCPServer() }
         }
-        _ = SparkleUpdater.shared // Start automatic update checks
+        _ = SparkleUpdater.shared // Starts update checks, only when Info.plist names a feed
     }
 
     /// Starts the MCP server when the user has opted in and stops it as soon as they opt out.
@@ -137,9 +137,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
-        updateItem.target = self
-        menu.addItem(updateItem)
+        if SparkleUpdater.shared != nil {
+            let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+            updateItem.target = self
+            menu.addItem(updateItem)
+        }
 
         let helpItem = NSMenuItem(title: "Help", action: #selector(openHelpMenu), keyEquivalent: "/")
         helpItem.keyEquivalentModifierMask = .command
@@ -173,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func checkForUpdates() {
-        SparkleUpdater.shared.checkForUpdates()
+        SparkleUpdater.shared?.checkForUpdates()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -22,4 +22,22 @@ struct ForkIdentityTests {
         #expect(info["CFBundleIdentifier"] as? String == MacuakeApp.forkBundleIdentifier)
         #expect(MacuakeApp.forkBundleIdentifier == "com.scottw.macuake")
     }
+
+    @Test("Shipped Info.plist names no update feed, so Sparkle stays off")
+    func noUpstreamFeed() throws {
+        let info = try sourceInfoPlist()
+        #expect(info["SUFeedURL"] == nil)
+        #expect(info["SUPublicEDKey"] == nil)
+        #expect(!SparkleUpdater.isConfigured(info))
+    }
+
+    @Test("Sparkle starts only when a non-empty feed URL is present")
+    func feedGating() {
+        #expect(!SparkleUpdater.isConfigured(nil))
+        #expect(!SparkleUpdater.isConfigured([:]))
+        #expect(!SparkleUpdater.isConfigured(["SUFeedURL": ""]))
+        #expect(!SparkleUpdater.isConfigured(["SUFeedURL": "   "]))
+        #expect(!SparkleUpdater.isConfigured(["SUFeedURL": 42]))
+        #expect(SparkleUpdater.isConfigured(["SUFeedURL": "https://example.com/appcast.xml"]))
+    }
 }

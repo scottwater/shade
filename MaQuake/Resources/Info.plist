@@ -14,9 +14,5 @@
     <true/>
     <key>CFBundleIconFile</key>
     <string>maquake</string>
-    <key>SUFeedURL</key>
-    <string>https://github.com/menemy/macuake/releases/latest/download/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>DO/Ypd5E8hupynUNtIqqxZCs0CNEfeWoKX8ielcAfTM=</string>
 </dict>
 </plist>

@@ -317,24 +317,26 @@ struct SettingsView: View {
                     }
                     .padding(8)
                 }
-                GroupBox("Updates") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Toggle("Check for updates automatically", isOn: Binding(
-                                get: { SparkleUpdater.shared.automaticallyChecksForUpdates },
-                                set: { SparkleUpdater.shared.automaticallyChecksForUpdates = $0 }
-                            ))
-                            Spacer()
-                        }
-                        HStack {
-                            Button("Check for Updates…") {
-                                SparkleUpdater.shared.checkForUpdates()
+                if let updater = SparkleUpdater.shared {
+                    GroupBox("Updates") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Toggle("Check for updates automatically", isOn: Binding(
+                                    get: { updater.automaticallyChecksForUpdates },
+                                    set: { updater.automaticallyChecksForUpdates = $0 }
+                                ))
+                                Spacer()
                             }
-                            .disabled(!SparkleUpdater.shared.canCheckForUpdates)
-                            Spacer()
+                            HStack {
+                                Button("Check for Updates…") {
+                                    updater.checkForUpdates()
+                                }
+                                .disabled(!updater.canCheckForUpdates)
+                                Spacer()
+                            }
                         }
+                        .padding(8)
                     }
-                    .padding(8)
                 }
 
                 Divider()
