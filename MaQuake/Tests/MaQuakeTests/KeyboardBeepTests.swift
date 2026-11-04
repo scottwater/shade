@@ -6,7 +6,7 @@ import AppKit
 ///
 /// Uses a test NSView that mimics GhosttyTerminalView's keyboard handling:
 /// - doCommand(by:) override (suppress NSBeep from interpretKeyEvents)
-/// - Non-printable key bypass (skip interpretKeyEvents for backspace etc.)
+/// - Control/function key bypass via `GhosttyTerminalView.keyRoute` (skip interpretKeyEvents for backspace etc.)
 /// - Cmd+key bypass (skip interpretKeyEvents for shortcuts)
 ///
 /// The view is placed in a real NSWindow to exercise the full AppKit event chain.
@@ -34,17 +34,10 @@ struct KeyboardBeepTests {
         }
 
         override func keyDown(with event: NSEvent) {
-            // Path 1: Non-printable
-            if markedTextStorage.length == 0 {
-                let chars = event.characters ?? ""
-                let isNonPrintable = chars.isEmpty || chars.unicodeScalars.allSatisfy {
-                    $0.value < 0x20 || $0.value == 0x7F ||
-                    ($0.value >= 0xF700 && $0.value <= 0xF8FF)
-                }
-                if isNonPrintable {
-                    keyPaths.append("direct:\(event.keyCode)")
-                    return
-                }
+            // Path 1: control and function keys, decided by the production routing function
+            if GhosttyTerminalView.keyRoute(for: event, hasMarkedText: hasMarkedText()) == .direct {
+                keyPaths.append("direct:\(event.keyCode)")
+                return
             }
 
             // Path 2: IME
@@ -240,6 +233,17 @@ struct KeyboardBeepTests {
         #expect(view.keyPaths == ["ime:0"])
         // insertText should be called by interpretKeyEvents for regular text
         #expect(view.insertTextCalls.contains("a"))
+    }
+
+    @Test func deadKey_emptyChars_takesIMEPath_withoutBeep() {
+        // Dead keys (´ on Spanish, ^ on French, Option+E on US) arrive with empty characters
+        // and must reach interpretKeyEvents so the accent can compose with the next key.
+        let (_, view) = makeWindowAndView()
+        let event = makeKeyEvent(keyCode: 39, characters: "", charactersIgnoringModifiers: "")
+        view.keyDown(with: event)
+
+        #expect(view.keyPaths == ["ime:39"])
+        #expect(view.doCommandCalls.isEmpty, "Dead key should not trigger doCommand (no beep)")
     }
 
     @Test func regularText_doCommand_doesNotBeep() {

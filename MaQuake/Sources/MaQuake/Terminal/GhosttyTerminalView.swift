@@ -160,24 +160,42 @@ final class GhosttyTerminalView: NSView {
         return false
     }
 
+    /// Where keyDown sends a key event.
+    enum KeyRoute: Equatable {
+        /// Straight to Ghostty, skipping the macOS input system.
+        case direct
+        /// Through interpretKeyEvents, so macOS can compose dead keys and IME input.
+        case textInput
+    }
+
+    /// Picks the route for a key event. Upstream Ghostty sends every key through
+    /// interpretKeyEvents; this view takes a shortcut only for keys that can never start
+    /// or join a composition: control characters, DEL, and function keys (arrows, F-keys,
+    /// Home/End). Everything else goes to the input system, including events with empty
+    /// `characters`, which is how macOS reports a dead key such as ´ on Spanish, ^ on
+    /// French, or Option+E on US. Sending those direct would drop the pending accent.
+    /// While a composition is in progress every key goes to the input system, so Backspace,
+    /// Escape or Return can cancel or commit it.
+    static func keyRoute(for event: NSEvent, hasMarkedText: Bool) -> KeyRoute {
+        guard !hasMarkedText, let chars = event.characters, !chars.isEmpty else { return .textInput }
+        let isControlOrFunctionKey = chars.unicodeScalars.allSatisfy {
+            $0.value < 0x20 || $0.value == 0x7F ||
+            ($0.value >= 0xF700 && $0.value <= 0xF8FF)
+        }
+        return isControlOrFunctionKey ? .direct : .textInput
+    }
+
     override func keyDown(with event: NSEvent) {
         guard let surface = backend?.surface else { return }
 
-        // Path 1: Non-printable keys (backspace, arrows, tab, escape, return, F-keys)
-        // Bypass interpretKeyEvents to avoid NSBeep on rapid input.
-        if markedTextStorage.length == 0 {
-            let chars = event.characters ?? ""
-            let isNonPrintable = chars.isEmpty || chars.unicodeScalars.allSatisfy {
-                $0.value < 0x20 || $0.value == 0x7F ||
-                ($0.value >= 0xF700 && $0.value <= 0xF8FF)
-            }
-            if isNonPrintable {
-                sendKeyDirect(surface: surface, event: event)
-                return
-            }
+        // Path 1: Control and function keys (backspace, arrows, tab, escape, return, F-keys,
+        // Ctrl+letter). Bypass interpretKeyEvents to avoid NSBeep on rapid input.
+        if Self.keyRoute(for: event, hasMarkedText: hasMarkedText()) == .direct {
+            sendKeyDirect(surface: surface, event: event)
+            return
         }
 
-        // Path 2: Everything else — IME for text composition.
+        // Path 2: Everything else, including dead keys, goes to the input system for composition.
         // Ghostty handles option-as-alt, ctrl sequences, etc. via its own config.
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
         keyTextAccumulator = []

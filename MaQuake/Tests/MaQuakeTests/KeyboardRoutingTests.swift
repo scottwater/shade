@@ -3,11 +3,11 @@ import AppKit
 @testable import Macuake
 
 /// Comprehensive keyboard routing tests.
-/// Verifies the 2-path architecture:
-///   Path 1: non-printable → sendKeyDirect (no interpretKeyEvents)
-///   Path 2: everything else → interpretKeyEvents → Ghostty
+/// Verifies the 2-path architecture decided by `GhosttyTerminalView.keyRoute(for:hasMarkedText:)`:
+///   Path 1: control and function keys → sendKeyDirect (no interpretKeyEvents)
+///   Path 2: everything else, including dead keys → interpretKeyEvents → Ghostty
 ///
-/// Also tests performKeyEquivalent (Cmd+keys, Ghostty bindings).
+/// The test view routes with the production function so the two cannot drift apart.
 @MainActor
 @Suite(.serialized)
 struct KeyboardRoutingTests {
@@ -28,16 +28,9 @@ struct KeyboardRoutingTests {
         }
 
         override func keyDown(with event: NSEvent) {
-            if marked.length == 0 {
-                let chars = event.characters ?? ""
-                let isNonPrintable = chars.isEmpty || chars.unicodeScalars.allSatisfy {
-                    $0.value < 0x20 || $0.value == 0x7F ||
-                    ($0.value >= 0xF700 && $0.value <= 0xF8FF)
-                }
-                if isNonPrintable {
-                    paths.append("direct:\(event.keyCode)")
-                    return
-                }
+            if GhosttyTerminalView.keyRoute(for: event, hasMarkedText: hasMarkedText()) == .direct {
+                paths.append("direct:\(event.keyCode)")
+                return
             }
             paths.append("ime:\(event.keyCode)")
             accumulator = []
@@ -73,6 +66,53 @@ struct KeyboardRoutingTests {
                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
                          characters: chars, charactersIgnoringModifiers: chars,
                          isARepeat: repeat_, keyCode: keyCode)!
+    }
+
+    /// A dead-key press as macOS delivers it: no `characters`, because the accent is held
+    /// by the input system until the next key arrives.
+    private func deadKey(_ keyCode: UInt16, ignoring: String = "", mods: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods,
+                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: ignoring,
+                         isARepeat: false, keyCode: keyCode)!
+    }
+
+    private func route(_ event: NSEvent, _ view: GhosttyTerminalView) -> GhosttyTerminalView.KeyRoute {
+        GhosttyTerminalView.keyRoute(for: event, hasMarkedText: view.hasMarkedText())
+    }
+
+    private static let noRange = NSRange(location: NSNotFound, length: 0)
+
+    /// What the macOS input system does with a dead key: it marks the pending accent.
+    private func markAccent(_ accent: String, on view: GhosttyTerminalView) {
+        view.setMarkedText(accent, selectedRange: NSRange(location: (accent as NSString).length, length: 0),
+                           replacementRange: Self.noRange)
+    }
+
+    /// What the input system does with the key after a dead key: it commits the composed text.
+    private func commit(_ text: String, on view: GhosttyTerminalView) {
+        view.insertText(text, replacementRange: Self.noRange)
+    }
+
+    /// Runs a dead-key sequence on a real GhosttyTerminalView (no Ghostty surface attached),
+    /// checking each key's route against the view's input-client state.
+    private func expectComposition(
+        deadKey dead: NSEvent, accent: String, then next: NSEvent, composes composed: String
+    ) {
+        let view = GhosttyTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        #expect(route(dead, view) == .textInput, "Dead key must reach interpretKeyEvents")
+
+        markAccent(accent, on: view)
+        #expect(view.hasMarkedText())
+        #expect(view.markedRange() == NSRange(location: 0, length: (accent as NSString).length))
+
+        #expect(route(next, view) == .textInput, "The key after a dead key completes the composition")
+        commit(composed, on: view)
+        #expect(!view.hasMarkedText())
+        #expect(view.markedRange().location == NSNotFound)
+
+        // Composition over: control keys take the direct path again.
+        #expect(route(key(51, "\u{7F}"), view) == .direct)
     }
 
     private func setup() -> (NSWindow, RoutingTestView) {
@@ -149,10 +189,79 @@ struct KeyboardRoutingTests {
         #expect(v.paths == ["direct:48", "direct:53", "direct:36"])
     }
 
-    @Test func emptyChars_takesDirect() {
+    // MARK: - Dead keys → IME
+
+    @Test func emptyChars_takesIME() {
+        // Empty characters is how macOS reports a dead key; going direct would drop the accent.
         let (_, v) = setup()
-        v.keyDown(with: key(0, ""))
-        #expect(v.paths == ["direct:0"])
+        v.keyDown(with: deadKey(39))
+        #expect(v.paths == ["ime:39"])
+        #expect(v.doCommands.isEmpty, "Dead key must not reach doCommand")
+    }
+
+    @Test func deadKeys_takeIME() {
+        let (_, v) = setup()
+        v.keyDown(with: deadKey(14, ignoring: "e", mods: .option))  // US Option+E (´)
+        v.keyDown(with: deadKey(45, ignoring: "n", mods: .option))  // US Option+N (~)
+        v.keyDown(with: deadKey(39))                                // Spanish ´
+        v.keyDown(with: deadKey(33))                                // French ^
+        v.keyDown(with: deadKey(33, mods: .shift))                  // French ¨
+        #expect(v.paths == ["ime:14", "ime:45", "ime:39", "ime:33", "ime:33"])
+    }
+
+    @Test func usOptionE_thenE_composesAcute() {
+        expectComposition(deadKey: deadKey(14, ignoring: "e", mods: .option), accent: "´",
+                          then: key(14, "e"), composes: "é")
+    }
+
+    @Test func usOptionE_thenSpace_insertsBareAccent() {
+        expectComposition(deadKey: deadKey(14, ignoring: "e", mods: .option), accent: "´",
+                          then: key(49, " "), composes: "´")
+    }
+
+    @Test func usOptionN_thenSpace_insertsTilde() {
+        // Upstream issue #2: `~` on a French Mac is Option+N, Space.
+        expectComposition(deadKey: deadKey(45, ignoring: "n", mods: .option), accent: "˜",
+                          then: key(49, " "), composes: "~")
+    }
+
+    @Test func spanishAcute_thenA_composes() {
+        expectComposition(deadKey: deadKey(39), accent: "´", then: key(0, "a"), composes: "á")
+    }
+
+    @Test func spanishAcute_thenSpace_insertsBareAccent() {
+        expectComposition(deadKey: deadKey(39), accent: "´", then: key(49, " "), composes: "´")
+    }
+
+    @Test func frenchCircumflex_thenE_composes() {
+        expectComposition(deadKey: deadKey(33), accent: "^", then: key(14, "e"), composes: "ê")
+    }
+
+    @Test func frenchDiaeresis_thenU_composes() {
+        expectComposition(deadKey: deadKey(33, mods: .shift), accent: "¨",
+                          then: key(32, "u"), composes: "ü")
+    }
+
+    @Test func pendingAccent_routesControlKeysToIME() {
+        // While an accent is pending, Backspace/Escape/Return/arrows/Ctrl+C must reach the
+        // input system so it can cancel or commit the composition first.
+        let view = GhosttyTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        markAccent("´", on: view)
+        for event in [key(51, "\u{7F}"), key(53, "\u{1B}"), key(36, "\r"), key(48, "\t"),
+                      key(123, "\u{F702}"), key(8, "\u{03}", mods: .control)] {
+            #expect(route(event, view) == .textInput, "keyCode \(event.keyCode) while composing")
+        }
+
+        view.unmarkText()
+        #expect(!view.hasMarkedText())
+        #expect(route(key(53, "\u{1B}"), view) == .direct)
+    }
+
+    @Test func pendingAccent_inTestView_routesBackspaceToIME() {
+        let (_, v) = setup()
+        v.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: Self.noRange)
+        v.keyDown(with: key(51, "\u{7F}"))
+        #expect(v.paths == ["ime:51"])
     }
 
     // MARK: - Path 2: Printable → IME
