@@ -16,7 +16,7 @@ One hotkey. Instant terminal. `Option+Space` slides it down from the top of any 
 - **Ghostty themes** — use any Ghostty config for fonts, colors, opacity, keybindings.
 - **MCP server** — built-in HTTP server (port 19876) with 17 tools. Control from Claude Code, Cursor, or any MCP client.
 - **Socket API** — Unix socket at `/tmp/macuake.sock` for scripting.
-- **Auto-updates** — Sparkle integration with EdDSA-signed releases.
+- **Auto-updates** — Sparkle integration with EdDSA-signed releases. Off in this fork; see [Fork identity and updates](#fork-identity-and-updates).
 - **Multi-display** — follows cursor across screens, notch-aware.
 
 ## Install
@@ -47,6 +47,15 @@ For a quick debug build without an app bundle, the pinned MCP swift-sdk needs Sw
 ```bash
 swift build -Xswiftc -swift-version -Xswiftc 5
 ```
+
+### Fork identity and updates
+
+This is a personal fork of [menemy/macuake](https://github.com/menemy/macuake). It uses its own bundle identifier, `com.scottw.macuake`, so it doesn't share an identity with upstream builds (`com.maquake.app`) or the Homebrew cask.
+
+- **Settings start fresh.** The fork keeps its preferences in `~/Library/Preferences/com.scottw.macuake.plist`. Nothing is copied from an upstream install, on purpose: upstream preferences can hold API and MCP permissions you granted to that app, and the fork shouldn't inherit them silently. A fresh fork starts with the MCP server disabled and socket API access unset. Set your hotkey, appearance and access choices again in Settings. To reset the fork's preferences, quit it and run `defaults delete com.scottw.macuake`.
+- **No automatic updates.** `MaQuake/Resources/Info.plist` has no `SUFeedURL` or `SUPublicEDKey`, so Sparkle never starts and the fork never offers or installs upstream releases. The Check for Updates menu item and the Updates settings are hidden. Update by pulling and rebuilding.
+- **Adding a fork-controlled feed later.** Generate a key pair with Sparkle's `generate_keys`, publish an appcast signed with the private key, then add `SUFeedURL` (the appcast URL) and `SUPublicEDKey` (the public key) to `Info.plist`. The updater and its UI turn on when `SUFeedURL` is present. Never point it at upstream's feed or reuse upstream's key.
+- **Running alongside upstream.** The two apps no longer stop each other launching, but some paths are still shared because they don't depend on the bundle ID: the socket at `/tmp/macuake.sock` (whichever app starts last takes it over), MCP port 19876, and the token in `~/Library/Application Support/macuake/mcp-token`. Run only one at a time if you use the socket API or MCP.
 
 ## Usage
 
@@ -137,7 +146,7 @@ MaQuake/Sources/MaQuake/
 
 - **GhosttyKit** — vendored xcframework, GPU Metal terminal engine
 - **KeyboardShortcuts** — global hotkey (sindresorhus)
-- **Sparkle** — auto-updates
+- **Sparkle** — auto-updates (off unless `Info.plist` names a feed)
 - **SPM** project (not Xcode), `swift build` / `swift test`
 
 ## License
