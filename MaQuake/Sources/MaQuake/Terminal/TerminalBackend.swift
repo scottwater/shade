@@ -14,6 +14,10 @@ protocol TerminalBackend: AnyObject {
     func startProcess(executable: String, execName: String, currentDirectory: String?)
     func terminate()
 
+    /// Whether closing this terminal would end work the user may want to keep, such as a
+    /// running command or an editor. Closing an idle shell does not need confirmation.
+    var needsConfirmQuit: Bool { get }
+
     // Styling
     func applyFont(_ font: NSFont)
     func applyColors(
@@ -40,6 +44,7 @@ protocol TerminalBackend: AnyObject {
 
 extension TerminalBackend {
     func createSplitBackend() -> TerminalBackend? { nil }
+    var needsConfirmQuit: Bool { false }
 }
 
 protocol TerminalBackendDelegate: AnyObject {

@@ -31,7 +31,7 @@ struct TabBarView: View {
                                     onSelect: {
                                         tabManager.selectTab(at: index)
                                     },
-                                    onClose: { tabManager.closeTab(id: tab.id) },
+                                    onClose: { tabManager.requestCloseTab(id: tab.id) },
                                     onRename: { name in
                                         tabManager.renameTab(id: tab.id, name: name)
                                     },
@@ -383,7 +383,7 @@ struct TabListPopover: View {
                     Spacer()
 
                     Button(action: {
-                        tabManager.closeTab(id: tab.id)
+                        tabManager.requestCloseTab(id: tab.id)
                         if tabManager.tabs.count <= 1 { onDismiss() }
                     }) {
                         Image(systemName: "xmark")

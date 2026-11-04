@@ -47,6 +47,10 @@ final class TabManager: ObservableObject {
     @Published var hoveredTabIndex: Int? = nil
     @Published var editingTabID: String? = nil
 
+    /// Asks the user whether a close that would end running work may go ahead, and reports
+    /// the answer. Used by the `requestClose…` methods in CloseConfirmation.swift.
+    var closeConfirmer: ((CloseConfirmationRequest, @escaping (Bool) -> Void) -> Void)?
+
     /// Stack of directories from recently closed tabs (for ⌘⇧T reopen)
     private var closedTabDirectories: [String] = []
 

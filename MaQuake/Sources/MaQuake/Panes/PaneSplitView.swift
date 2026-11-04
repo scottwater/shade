@@ -61,7 +61,7 @@ struct PaneSplitView: View {
 
                 if paneManager.rootPane.leafCount > 1 {
                     Button("Close Pane") {
-                        paneManager.closePane(id: id)
+                        tabManager.requestClosePane(id: id, in: paneManager)
                     }
 
                     Divider()

@@ -47,6 +47,16 @@ indirect enum PaneNode: Identifiable {
         }
     }
 
+    /// Leaf pane IDs whose terminal is running work that closing would end.
+    var busyLeafIDs: [String] {
+        switch self {
+        case .leaf(let id, let backend):
+            return backend.needsConfirmQuit ? [id] : []
+        case .split(_, _, let first, let second, _):
+            return first.busyLeafIDs + second.busyLeafIDs
+        }
+    }
+
     /// Terminate all backends in this subtree.
     func terminateAll() {
         switch self {

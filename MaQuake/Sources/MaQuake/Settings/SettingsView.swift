@@ -67,7 +67,8 @@ struct SettingsView: View {
                             Spacer()
                         }
                         HStack {
-                            Toggle("Confirm before quitting", isOn: $confirmOnQuit)
+                            Toggle("Always confirm before quitting", isOn: $confirmOnQuit)
+                                .help("macuake always asks before closing or quitting while a command is running. Turn this on to be asked even when every shell is idle.")
                             Spacer()
                         }
                         HStack {

@@ -74,6 +74,10 @@ final class WindowController: ObservableObject {
         setupClickMonitor()
         setupMiddleClickMonitor()
         setupScrollMonitor()
+        tabManager.closeConfirmer = { [weak self] request, completion in
+            guard let self else { return completion(false) }
+            self.presentCloseConfirmation(request, completion: completion)
+        }
 
         // Panel is always visible at top of screen — SwiftUI content animates inside
         repositionPanel()
@@ -259,9 +263,9 @@ final class WindowController: ObservableObject {
                 // ⌘W → close focused pane (if split) or close tab
                 if let tab = self.tabManager.activeTab, tab.kind == .terminal,
                    let pm = tab.paneManager, pm.rootPane.leafCount > 1 {
-                    self.tabManager.closeActivePane()
+                    self.tabManager.requestCloseActivePane()
                 } else if let tab = self.tabManager.activeTab {
-                    self.tabManager.closeTab(id: tab.id)
+                    self.tabManager.requestCloseTab(id: tab.id)
                 }
                 return nil
             case Self.kVK_D where !shift:
@@ -338,7 +342,7 @@ final class WindowController: ObservableObject {
             if let hoveredIndex = self.tabManager.hoveredTabIndex,
                hoveredIndex < self.tabManager.tabs.count {
                 let tab = self.tabManager.tabs[hoveredIndex]
-                self.tabManager.closeTab(id: tab.id)
+                self.tabManager.requestCloseTab(id: tab.id)
             }
             return nil
         }
@@ -503,6 +507,67 @@ final class WindowController: ObservableObject {
             }
         }
         return NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    // MARK: - Close confirmation
+
+    private(set) var closeAlert: NSAlert?
+    private var closePresentationObserver: NSObjectProtocol?
+    private var closeCompletion: ((Bool) -> Void)?
+
+    /// Whether a close prompt is waiting for the panel to be shown.
+    var isCloseConfirmationDeferred: Bool { closePresentationObserver != nil }
+
+    /// Asks as a sheet on the panel whether a close may end running work, and reports the
+    /// answer exactly once. While the panel is hidden the prompt waits until it is next shown.
+    /// A new request replaces a pending one, which is answered as cancelled.
+    func presentCloseConfirmation(_ request: CloseConfirmationRequest, completion: @escaping (Bool) -> Void) {
+        cancelCloseConfirmation()
+        closeCompletion = completion
+        guard panel.isPresented else {
+            closePresentationObserver = NotificationCenter.default.addObserver(
+                forName: .terminalPanelDidPresent, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.beginCloseSheet(request) }
+            }
+            return
+        }
+        beginCloseSheet(request)
+    }
+
+    /// Answers a pending close prompt as cancelled and takes it down.
+    func cancelCloseConfirmation() {
+        guard closeCompletion != nil else { return }
+        if let alert = closeAlert {
+            closeAlert = nil // so the sheet's handler ignores the abort below
+            panel.endSheet(alert.window, returnCode: .abort)
+        }
+        finishCloseConfirmation(confirmed: false)
+    }
+
+    private func beginCloseSheet(_ request: CloseConfirmationRequest) {
+        removeClosePresentationObserver()
+        let alert = request.makeAlert()
+        closeAlert = alert
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, self.closeAlert === alert else { return }
+            self.finishCloseConfirmation(confirmed: response == .alertFirstButtonReturn)
+        }
+    }
+
+    private func finishCloseConfirmation(confirmed: Bool) {
+        removeClosePresentationObserver()
+        closeAlert = nil
+        let completion = closeCompletion
+        closeCompletion = nil
+        completion?(confirmed)
+    }
+
+    private func removeClosePresentationObserver() {
+        if let observer = closePresentationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            closePresentationObserver = nil
+        }
     }
 
     // MARK: - Settings / Help (as tabs)

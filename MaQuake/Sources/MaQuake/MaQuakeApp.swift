@@ -172,17 +172,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Quit confirmation
 
+    /// Quitting always asks while any pane is running something. The "confirmOnQuit" setting
+    /// (off by default) also asks when every shell is idle. The prompt is a sheet on the panel,
+    /// which is shown first if it is hidden, and the answer arrives later.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard UserDefaults.standard.bool(forKey: "confirmOnQuit") else { return .terminateNow }
-        let terminalCount = windowController.tabManager.tabs.filter { $0.kind == .terminal }.count
-        guard terminalCount > 0 else { return .terminateNow }
+        let tabManager = windowController.tabManager
+        guard let request = CloseConfirmationRequest.quit(
+            busySessionCount: tabManager.busySessionIDs.count,
+            terminalTabs: tabManager.tabs.filter { $0.kind == .terminal }.count,
+            alwaysConfirm: UserDefaults.standard.bool(forKey: "confirmOnQuit")
+        ) else { return .terminateNow }
 
-        let alert = NSAlert()
-        alert.messageText = "Quit macuake?"
-        alert.informativeText = "You have \(terminalCount) open terminal tab\(terminalCount == 1 ? "" : "s"). All sessions will be closed."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        windowController.presentCloseConfirmation(request) { confirmed in
+            sender.reply(toApplicationShouldTerminate: confirmed)
+        }
+        windowController.show()
+        return .terminateLater
     }
 }
