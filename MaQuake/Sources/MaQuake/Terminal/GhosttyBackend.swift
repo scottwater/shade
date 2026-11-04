@@ -222,6 +222,23 @@ final class GhosttyBackend: NSObject, TerminalBackend {
         }
     }
 
+    /// Records binding actions instead of sending them to Ghostty. Tests set it, since they have no surface.
+    var bindingActionSink: ((String) -> Void)?
+
+    /// Runs a Ghostty binding action (such as `paste_from_clipboard`) on this surface, taking the
+    /// same path as the matching keybinding.
+    @discardableResult
+    func performBindingAction(_ action: String) -> Bool {
+        if let bindingActionSink {
+            bindingActionSink(action)
+            return true
+        }
+        guard let surface else { return false }
+        return action.withCString { ptr in
+            ghostty_surface_binding_action(surface, ptr, UInt(strlen(ptr)))
+        }
+    }
+
     /// Send a key press event (bypasses bracketed paste mode).
     func sendKeyPress(keyCode: UInt32, text: String, mods: ghostty_input_mods_e = GHOSTTY_MODS_NONE) {
         guard let surface else { return }

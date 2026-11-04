@@ -341,14 +341,10 @@ final class GhosttyTerminalView: NSView {
         }
     }
 
-    @objc private func contextPaste() {
-        guard let surface = backend?.surface,
-              let text = NSPasteboard.general.string(forType: .string) else { return }
-        guard let data = text.data(using: .utf8), !data.isEmpty else { return }
-        data.withUnsafeBytes { rawBuffer in
-            guard let base = rawBuffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
-            ghostty_surface_text(surface, base, UInt(rawBuffer.count))
-        }
+    /// Pastes through Ghostty's paste_from_clipboard action, like ⌘V, so paste protection
+    /// and bracketed paste apply. Sending the text directly would skip the unsafe-paste prompt.
+    @objc func contextPaste() {
+        backend?.performBindingAction("paste_from_clipboard")
     }
 
     @objc private func contextCut() {

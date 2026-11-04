@@ -245,6 +245,44 @@ struct ClipboardRequestRoutingTests {
         #expect(GhosttyApp.clipboardText(content: nil, count: 0) == nil)
     }
 
+    // MARK: Context-menu Paste
+
+    /// Wires the harness so a paste_from_clipboard action asks for the clipboard the way
+    /// Ghostty does, and returns the context-menu actions the pane sent.
+    private func routeBindingActions(_ h: Harness, state: UnsafeMutableRawPointer) -> () -> [String] {
+        var actions: [String] = []
+        h.backend.bindingActionSink = { [unowned h] action in
+            actions.append(action)
+            if action == "paste_from_clipboard" { _ = h.read(state: state) }
+        }
+        return { actions }
+    }
+
+    @Test func contextPaste_unsafe_promptsAndDenialSendsNothing() {
+        let h = Harness()
+        let actions = routeBindingActions(h, state: fakeState(8))
+        h.setClipboard("echo one\necho two\n")
+        (h.backend.focusableView as! GhosttyTerminalView).contextPaste()
+        #expect(actions() == ["paste_from_clipboard"])
+        // Only Ghostty's unconfirmed attempt; nothing reached the shell as approved.
+        #expect(h.replies == [Reply(text: "echo one\necho two\n", state: fakeState(8), confirmed: false)])
+        #expect(h.presented.map(\.kind) == [.paste])
+
+        h.backend.resolveClipboardRequest(id: h.presented[0].id, decision: .deny)
+        #expect(h.replies.last == Reply(text: "", state: fakeState(8), confirmed: true))
+    }
+
+    @Test func contextPaste_safe_pastesWithoutPrompt() {
+        let h = Harness()
+        h.requireConfirmation = false
+        let actions = routeBindingActions(h, state: fakeState(9))
+        h.setClipboard("ls")
+        (h.backend.focusableView as! GhosttyTerminalView).contextPaste()
+        #expect(actions() == ["paste_from_clipboard"])
+        #expect(h.replies == [Reply(text: "ls", state: fakeState(9), confirmed: false)])
+        #expect(h.presented.isEmpty)
+    }
+
     // MARK: Multiple panes
 
     @Test func replyGoesToRequestingPane() {
