@@ -276,9 +276,15 @@ fi
 # terminal isn't allowed to send it Apple Events), stop and let the user decide.
 if pgrep -x "$APP_NAME" >/dev/null; then
     echo "==> Asking $APP_NAME to quit (answer its prompt if it shows one)..."
-    osascript -e "tell application \"$INSTALL_PATH\" to quit" >/dev/null 2>&1 || true
-    for _ in $(seq 1 60); do
-        pgrep -x "$APP_NAME" >/dev/null || break
+    # One 30-second deadline covers both the Apple Event and the wait. The app
+    # may hold the quit reply while its confirmation is up, so don't let
+    # osascript sit out the default two-minute Apple Event timeout.
+    quit_deadline=$((SECONDS + 30))
+    osascript \
+        -e "with timeout of 5 seconds" \
+        -e "tell application \"$INSTALL_PATH\" to quit" \
+        -e "end timeout" >/dev/null 2>&1 || true
+    while [ "$SECONDS" -lt "$quit_deadline" ] && pgrep -x "$APP_NAME" >/dev/null; do
         sleep 0.5
     done
     if pgrep -x "$APP_NAME" >/dev/null; then
@@ -303,17 +309,30 @@ if ! ditto "$APP_BUNDLE" "$STAGED" \
     die "copying or verifying the new app failed; $INSTALL_PATH was left as it was"
 fi
 
-if [ -e "$INSTALL_PATH" ] && ! mv "$INSTALL_PATH" "$PREVIOUS"; then
+# macOS has no command-line atomic directory exchange, so the swap is two
+# renames. If the script exits or is interrupted between them, put the previous
+# app back. (Only a SIGKILL or power loss in that instant can still leave the
+# old app inside $STAGE_DIR.)
+restore_previous_install() {
+    if [ ! -e "$INSTALL_PATH" ] && [ -e "$PREVIOUS" ]; then
+        if ! mv "$PREVIOUS" "$INSTALL_PATH"; then
+            echo "error: restoring the previous app failed; it is at $PREVIOUS" >&2
+            return 1
+        fi
+    fi
     rm -rf "$STAGE_DIR"
+}
+trap restore_previous_install EXIT
+trap 'restore_previous_install; exit 130' INT HUP TERM
+
+if [ -e "$INSTALL_PATH" ] && ! mv "$INSTALL_PATH" "$PREVIOUS"; then
     die "couldn't move the existing $INSTALL_PATH aside; it was left as it was"
 fi
 if ! mv "$STAGED" "$INSTALL_PATH"; then
-    if [ -e "$PREVIOUS" ]; then
-        mv "$PREVIOUS" "$INSTALL_PATH" || die "install failed and restoring the previous app failed; it is at $PREVIOUS"
-    fi
-    rm -rf "$STAGE_DIR"
-    die "moving the new app into place failed; the previous install was restored"
+    restore_previous_install || exit 1
+    die "moving the new app into place failed; $INSTALL_PATH is as it was before"
 fi
+trap - EXIT INT HUP TERM
 rm -rf "$STAGE_DIR"
 
 echo "==> Installed and verified: $INSTALL_PATH"
