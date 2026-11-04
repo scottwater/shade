@@ -433,6 +433,9 @@ final class WindowController: ObservableObject {
 
     func hide() {
         guard state == .visible else { return }
+        // A sheet would stay attached to the slid-away panel where nobody can answer it,
+        // and a pending quit would wait on it, so hiding answers the prompt as cancelled.
+        cancelCloseConfirmation()
         panel.isPresented = false
 
         if UserDefaults.standard.bool(forKey: "disableAnimation") {

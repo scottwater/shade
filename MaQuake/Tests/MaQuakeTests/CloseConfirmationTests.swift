@@ -246,6 +246,24 @@ struct CloseConfirmationPresenterTests {
         #expect(!wc.isCloseConfirmationDeferred)
     }
 
+    @Test func hide_cancelsSheetOnce() {
+        let wc = WindowController()
+        wc.panel.isPresented = true
+        wc.state = .visible
+        var answers: [Bool] = []
+        let request = CloseConfirmationRequest.quit(busySessionCount: 1, terminalTabs: 1, alwaysConfirm: false)!
+
+        wc.presentCloseConfirmation(request) { answers.append($0) }
+        #expect(wc.closeAlert != nil)
+        wc.hide()
+
+        #expect(answers == [false])
+        #expect(wc.closeAlert == nil)
+        #expect(wc.panel.attachedSheet == nil)
+        wc.cancelCloseConfirmation() // nothing left to answer
+        #expect(answers == [false])
+    }
+
     @Test func newRequest_cancelsPendingOne() {
         let wc = WindowController()
         wc.panel.isPresented = false

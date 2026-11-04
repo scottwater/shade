@@ -183,10 +183,10 @@ final class GhosttyBackend: NSObject, TerminalBackend {
         retainedSelf = nil
     }
 
-    /// Ghostty's own check, so the user's `confirm-close-surface` setting applies: with the
-    /// default it is true unless the cursor sits at a shell-integration prompt (or the surface
-    /// is read-only), so a shell without shell integration always counts as busy. False once
-    /// the child has exited or the surface is gone.
+    /// Ghostty's own check, so the user's `confirm-close-surface` setting applies. A read-only
+    /// surface is always busy. Otherwise it is false once the child has exited or the surface
+    /// is gone; with the default setting it is true unless the cursor sits at a
+    /// shell-integration prompt, so a shell without shell integration always counts as busy.
     var needsConfirmQuit: Bool {
         guard let surface else { return false }
         return ghostty_surface_needs_confirm_quit(surface)
