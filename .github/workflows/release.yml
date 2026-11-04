@@ -10,7 +10,7 @@ permissions:
 
 env:
   APP_NAME: Macuake
-  BUNDLE_ID: com.maquake.app
+  BUNDLE_ID: com.scottw.macuake
 
 jobs:
   build-and-release:
@@ -244,7 +244,7 @@ jobs:
             app \"Macuake.app\"
 
             zap trash: [
-              \"~/Library/Preferences/com.macuake.terminal.plist\",
+              \"~/Library/Preferences/com.scottw.macuake.plist\",
               \"~/Library/Application Support/macuake\",
             ]
           end''')

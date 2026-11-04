@@ -6,9 +6,19 @@ import KeyboardShortcuts
 struct MacuakeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
+    /// This fork's bundle identifier. It differs from upstream's so the two keep separate
+    /// preferences and don't stop each other launching. Must match Info.plist.
+    static let forkBundleIdentifier = "com.scottw.macuake"
+
+    /// The running bundle's identifier; a bare `swift run` binary has none, so it falls
+    /// back to the fork's.
+    static var bundleIdentifier: String {
+        Bundle.main.bundleIdentifier ?? forkBundleIdentifier
+    }
+
     static func main() {
         // Prevent multiple instances
-        let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.maquake.app")
+        let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
         if runningApps.count > 1 {
             // Another instance is already running — activate it and exit
             runningApps.first(where: { $0 != .current })?.activate()

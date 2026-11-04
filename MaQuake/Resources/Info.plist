@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>maquake</string>
+    <string>Macuake</string>
     <key>CFBundleIdentifier</key>
-    <string>com.maquake.app</string>
+    <string>com.scottw.macuake</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleShortVersionString</key>
