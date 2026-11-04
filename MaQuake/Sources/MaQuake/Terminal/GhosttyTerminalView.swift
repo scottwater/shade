@@ -375,6 +375,90 @@ final class GhosttyTerminalView: NSView {
         backend?.send(text: "\u{0C}")
     }
 
+    // MARK: - Clipboard confirmation
+
+    /// Shows a clipboard prompt as a sheet on this pane's window and reports the answer to
+    /// the backend. A pane outside any window cannot show one, so its request is denied.
+    /// While the panel is hidden the prompt waits until the panel next becomes key.
+    func presentClipboardConfirmation(_ request: ClipboardConfirmationRequest) {
+        guard let window else {
+            backend?.resolveClipboardRequest(id: request.id, decision: .deny)
+            return
+        }
+        guard window.isVisible else {
+            clipboardPresentationObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                self?.removeClipboardPresentationObserver()
+                self?.presentClipboardConfirmation(request)
+            }
+            return
+        }
+
+        let alert = Self.clipboardAlert(for: request)
+        clipboardAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if self.clipboardAlert === alert { self.clipboardAlert = nil }
+            let decision = Self.clipboardDecision(for: request.kind, response: response)
+            self.backend?.resolveClipboardRequest(id: request.id, decision: decision)
+        }
+    }
+
+    /// Closes the prompt without answering; the backend has already answered it.
+    func dismissClipboardConfirmation() {
+        removeClipboardPresentationObserver()
+        guard let alert = clipboardAlert else { return }
+        clipboardAlert = nil
+        alert.window.sheetParent?.endSheet(alert.window, returnCode: .abort)
+    }
+
+    private var clipboardAlert: NSAlert?
+    private var clipboardPresentationObserver: NSObjectProtocol?
+
+    private func removeClipboardPresentationObserver() {
+        if let observer = clipboardPresentationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            clipboardPresentationObserver = nil
+        }
+    }
+
+    /// Longest preview shown in a prompt, so a huge payload cannot push the buttons off screen.
+    static let clipboardPreviewLimit = 1_000
+
+    static func clipboardAlert(for request: ClipboardConfirmationRequest) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        var preview = String(request.contents.prefix(clipboardPreviewLimit))
+        if request.contents.count > clipboardPreviewLimit { preview += "…" }
+
+        switch request.kind {
+        case .paste:
+            alert.messageText = "Paste potentially unsafe text?"
+            alert.informativeText = "This text may run commands as soon as it is pasted.\n\n\(preview)"
+            alert.addButton(withTitle: "Paste")
+            alert.addButton(withTitle: "Cancel")
+        case .osc52Read:
+            alert.messageText = "Allow a program to read the clipboard?"
+            alert.informativeText = "A program in this terminal asked for the clipboard. It would receive:\n\n\(preview)"
+            // Deny is the default so a stray Return does not hand over the clipboard.
+            alert.addButton(withTitle: "Deny")
+            alert.addButton(withTitle: "Allow")
+        case .osc52Write:
+            alert.messageText = "Allow a program to set the clipboard?"
+            alert.informativeText = "A program in this terminal wants to copy:\n\n\(preview)"
+            alert.addButton(withTitle: "Deny")
+            alert.addButton(withTitle: "Allow")
+        }
+        return alert
+    }
+
+    /// Maps the button pressed to a decision; anything else, such as an aborted sheet, denies.
+    static func clipboardDecision(for kind: ClipboardRequestKind, response: NSApplication.ModalResponse) -> ClipboardDecision {
+        let approveButton: NSApplication.ModalResponse = kind == .paste ? .alertFirstButtonReturn : .alertSecondButtonReturn
+        return response == approveButton ? .approve : .deny
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard backend?.surface != nil else { return }
         var x = event.scrollingDeltaX

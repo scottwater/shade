@@ -102,43 +102,18 @@ final class GhosttyApp: @unchecked Sendable {
             return GhosttyApp.shared.handleAction(target: target, action: action)
         }
 
-        runtimeConfig.read_clipboard_cb = { _, _, state in
-            let contents = NSPasteboard.general.string(forType: .string) ?? ""
-            GhosttyApp.shared.completeClipboardRead(contents: contents, state: state)
-            return true
+        // Clipboard callbacks receive the requesting surface's userdata, so each reply
+        // goes back to the pane that asked, whatever pane has focus.
+        runtimeConfig.read_clipboard_cb = { userdata, location, state in
+            GhosttyApp.readClipboard(userdata: userdata, location: location, state: state)
         }
 
-        runtimeConfig.confirm_read_clipboard_cb = { _, _, state, _ in
-            // Auto-confirm clipboard reads
-            let contents = NSPasteboard.general.string(forType: .string) ?? ""
-            GhosttyApp.shared.completeClipboardRead(contents: contents, state: state)
+        runtimeConfig.confirm_read_clipboard_cb = { userdata, contents, state, request in
+            GhosttyApp.confirmReadClipboard(userdata: userdata, contents: contents, state: state, request: request)
         }
 
-        runtimeConfig.write_clipboard_cb = {
-            (userdata: UnsafeMutableRawPointer?,
-             location: ghostty_clipboard_e,
-             content: UnsafePointer<ghostty_clipboard_content_s>?,
-             count: Int,
-             confirm: Bool) in
-            guard let content, count > 0 else { return }
-            // Find the text/plain MIME content
-            for i in 0..<count {
-                let item = content[i]
-                guard let mime = item.mime, let data = item.data else { continue }
-                let mimeStr = String(cString: mime)
-                if mimeStr == "text/plain" || mimeStr.hasPrefix("text/") {
-                    let str = String(cString: data)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(str, forType: .string)
-                    return
-                }
-            }
-            // Fallback: use first content item
-            if let data = content[0].data {
-                let str = String(cString: data)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(str, forType: .string)
-            }
+        runtimeConfig.write_clipboard_cb = { userdata, location, content, count, confirm in
+            GhosttyApp.writeClipboard(userdata: userdata, location: location, content: content, count: count, confirm: confirm)
         }
 
         runtimeConfig.close_surface_cb = { userdata, _ in
@@ -214,23 +189,55 @@ final class GhosttyApp: @unchecked Sendable {
         return copy
     }
 
-    private func completeClipboardRead(contents: String, state: UnsafeMutableRawPointer?) {
-        // Find the focused surface: check all windows for a GhosttyTerminalView first responder.
-        let focusedSurface: ghostty_surface_t? = {
-            for window in NSApp.windows {
-                if let fr = window.firstResponder as? GhosttyTerminalView,
-                   let surface = fr.backend?.surface {
-                    return surface
-                }
-            }
-            // Fallback: first registered backend
-            return activeBackends.values.first(where: { $0.surface != nil })?.surface
-        }()
+    /// The backend that owns a surface's userdata (see GhosttyBackend.startProcess).
+    private static func backend(from userdata: UnsafeMutableRawPointer?) -> GhosttyBackend? {
+        guard let userdata else { return nil }
+        return Unmanaged<GhosttyBackend>.fromOpaque(userdata).takeUnretainedValue()
+    }
 
-        guard let surface = focusedSurface else { return }
-        contents.withCString { ptr in
-            ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
-        }
+    static func readClipboard(
+        userdata: UnsafeMutableRawPointer?,
+        location: ghostty_clipboard_e,
+        state: UnsafeMutableRawPointer?
+    ) -> Bool {
+        guard let backend = backend(from: userdata) else { return false }
+        return backend.readClipboard(location: location, state: state)
+    }
+
+    static func confirmReadClipboard(
+        userdata: UnsafeMutableRawPointer?,
+        contents: UnsafePointer<CChar>?,
+        state: UnsafeMutableRawPointer?,
+        request: ghostty_clipboard_request_e
+    ) {
+        guard let backend = backend(from: userdata) else { return }
+        // `contents` lives only for this call; the copy is what the user approves.
+        let text = contents.map { String(cString: $0) } ?? ""
+        let kind: ClipboardRequestKind = request == GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ ? .osc52Read : .paste
+        backend.confirmClipboardRequest(contents: text, state: state, kind: kind)
+    }
+
+    static func writeClipboard(
+        userdata: UnsafeMutableRawPointer?,
+        location: ghostty_clipboard_e,
+        content: UnsafePointer<ghostty_clipboard_content_s>?,
+        count: Int,
+        confirm: Bool
+    ) {
+        guard let backend = backend(from: userdata),
+              let text = clipboardText(content: content, count: count) else { return }
+        backend.writeClipboard(location: location, text: text, confirm: confirm)
+    }
+
+    /// Picks the text/plain item, else any text/* item, else the first item.
+    static func clipboardText(content: UnsafePointer<ghostty_clipboard_content_s>?, count: Int) -> String? {
+        guard let content, count > 0 else { return nil }
+        let items = (0..<count).map { content[$0] }
+        func mime(_ item: ghostty_clipboard_content_s) -> String? { item.mime.map { String(cString: $0) } }
+        let chosen = items.first { mime($0) == "text/plain" && $0.data != nil }
+            ?? items.first { mime($0)?.hasPrefix("text/") == true && $0.data != nil }
+            ?? items[0]
+        return chosen.data.map { String(cString: $0) }
     }
 
     // MARK: - Action routing

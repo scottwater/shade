@@ -173,6 +173,9 @@ final class GhosttyBackend: NSObject, TerminalBackend {
     }
 
     func terminate() {
+        // Answer an open prompt while the surface can still release the request.
+        // (A live surface keeps this backend retained, so close always comes through here.)
+        denyPendingClipboardRequest()
         guard let s = surface else { return }
         surface = nil
         ghostty_surface_free(s)
@@ -277,6 +280,97 @@ final class GhosttyBackend: NSObject, TerminalBackend {
         }
 
         return TerminalBufferSnapshot(lines: [], rows: rows, cols: cols)
+    }
+
+    // MARK: - Clipboard (called from GhosttyApp's runtime callbacks)
+
+    /// The clipboard request waiting on the user, if any.
+    let clipboardConfirmations = ClipboardConfirmationQueue()
+
+    /// Pasteboard for the standard clipboard. Tests use a private one.
+    var pasteboard: NSPasteboard = .general
+
+    /// Shows a confirmation prompt. Defaults to a sheet on this pane's window. Tests replace it.
+    var clipboardPresenter: ((ClipboardConfirmationRequest) -> Void)?
+
+    /// Delivers a clipboard reply to Ghostty. Tests replace it, since they have no surface.
+    var clipboardReplySink: ((_ text: String, _ state: UnsafeMutableRawPointer?, _ confirmed: Bool) -> Void)?
+
+    var pendingClipboardRequest: ClipboardConfirmationRequest? { clipboardConfirmations.pending }
+
+    /// Ghostty wants the clipboard for a paste or an OSC 52 read. Returns false when there is
+    /// no text, so Ghostty releases the request and a paste binding can pass through.
+    func readClipboard(location: ghostty_clipboard_e, state: UnsafeMutableRawPointer?) -> Bool {
+        guard location == GHOSTTY_CLIPBOARD_STANDARD,
+              let text = pasteboard.string(forType: .string) else { return false }
+        // Unconfirmed: Ghostty answers through confirmClipboardRequest if protection applies.
+        return replyToClipboardRequest(text, state: state, confirmed: false)
+    }
+
+    /// Ghostty refused an unconfirmed reply and needs the user's approval.
+    ///
+    /// Ghostty calls this from inside `ghostty_surface_complete_clipboard_request`, so it must not
+    /// reply with `confirmed: false` again; that re-enters this callback without end. The only
+    /// reply made from here is a denial (`confirmed: true`), which Ghostty never sends back.
+    func confirmClipboardRequest(contents: String, state: UnsafeMutableRawPointer?, kind: ClipboardRequestKind) {
+        let request = clipboardConfirmations.submit(kind: kind, contents: contents) { [weak self] decision in
+            guard let self else { return }
+            // A denied paste sends nothing; a denied OSC 52 read gets an empty reply.
+            let reply = decision == .approve ? contents : ""
+            self.replyToClipboardRequest(reply, state: state, confirmed: true)
+        }
+        if let request { present(request) }
+    }
+
+    /// Ghostty wants to set the clipboard. `confirm` is true when `clipboard-write = ask`;
+    /// the clipboard is then left untouched until the user approves.
+    func writeClipboard(location: ghostty_clipboard_e, text: String, confirm: Bool) {
+        guard location == GHOSTTY_CLIPBOARD_STANDARD else { return }
+        guard confirm else {
+            setClipboard(text)
+            return
+        }
+        let request = clipboardConfirmations.submit(kind: .osc52Write, contents: text) { [weak self] decision in
+            guard decision == .approve else { return }
+            self?.setClipboard(text)
+        }
+        if let request { present(request) }
+    }
+
+    /// Answers a prompt. Stale ids, such as a prompt already denied on close, are ignored.
+    func resolveClipboardRequest(id: UInt64, decision: ClipboardDecision) {
+        clipboardConfirmations.resolve(id: id, decision: decision)
+    }
+
+    private func denyPendingClipboardRequest() {
+        guard clipboardConfirmations.resolvePending(.deny) else { return }
+        surfaceView.dismissClipboardConfirmation()
+    }
+
+    private func present(_ request: ClipboardConfirmationRequest) {
+        if let clipboardPresenter {
+            clipboardPresenter(request)
+        } else {
+            surfaceView.presentClipboardConfirmation(request)
+        }
+    }
+
+    @discardableResult
+    private func replyToClipboardRequest(_ text: String, state: UnsafeMutableRawPointer?, confirmed: Bool) -> Bool {
+        if let clipboardReplySink {
+            clipboardReplySink(text, state, confirmed)
+            return true
+        }
+        guard let surface else { return false }
+        text.withCString { ptr in
+            ghostty_surface_complete_clipboard_request(surface, ptr, state, confirmed)
+        }
+        return true
+    }
+
+    private func setClipboard(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     // MARK: - Action handling (called from GhosttyApp)
