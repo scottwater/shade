@@ -401,4 +401,88 @@ struct TabManagerTests {
         manager.hoveredTabIndex = nil
         #expect(manager.hoveredTabIndex == nil)
     }
+
+    // MARK: - Title updates after reorder or close
+
+    /// Simulates the terminal reporting a new title for the tab with `id`.
+    private func reportTitle(_ title: String, forTabID id: String, in manager: TabManager) {
+        let tab = manager.tabs.first { $0.id == id }!
+        tab.paneManager!.onFocusedTitleChange!(title)
+    }
+
+    private func title(ofTabID id: String, in manager: TabManager) -> String? {
+        manager.tabs.first { $0.id == id }?.title
+    }
+
+    @Test func titleChange_afterMoveLeft_updatesMovedTab() {
+        let manager = TabManager()
+        manager.addTab()
+        manager.addTab()
+        let movedID = manager.tabs[2].id
+        let shiftedID = manager.tabs[0].id
+
+        manager.moveTab(from: 2, to: 0)
+        reportTitle("vim", forTabID: movedID, in: manager)
+        reportTitle("htop", forTabID: shiftedID, in: manager)
+
+        #expect(manager.tabs[0].id == movedID)
+        #expect(title(ofTabID: movedID, in: manager) == "vim")
+        #expect(title(ofTabID: shiftedID, in: manager) == "htop")
+    }
+
+    @Test func titleChange_afterMoveRight_updatesMovedTab() {
+        let manager = TabManager()
+        manager.addTab()
+        manager.addTab()
+        let movedID = manager.tabs[0].id
+        let shiftedID = manager.tabs[2].id
+
+        manager.moveTab(from: 0, to: 2)
+        reportTitle("vim", forTabID: movedID, in: manager)
+        reportTitle("htop", forTabID: shiftedID, in: manager)
+
+        #expect(manager.tabs[2].id == movedID)
+        #expect(title(ofTabID: movedID, in: manager) == "vim")
+        #expect(title(ofTabID: shiftedID, in: manager) == "htop")
+    }
+
+    @Test func titleChange_afterClosingEarlierTab_updatesLaterTab() {
+        let manager = TabManager()
+        manager.addTab()
+        manager.addTab()
+        let laterID = manager.tabs[2].id
+
+        manager.closeTab(id: manager.tabs[0].id)
+        reportTitle("vim", forTabID: laterID, in: manager)
+
+        #expect(title(ofTabID: laterID, in: manager) == "vim")
+        #expect(manager.tabs.allSatisfy { $0.id == laterID || $0.title == "zsh" })
+    }
+
+    @Test func titleChange_lateCallbackForClosedTab_isIgnored() {
+        let manager = TabManager()
+        manager.addTab()
+        let closed = manager.tabs[0]
+        let callback = closed.paneManager!.onFocusedTitleChange!
+
+        manager.closeTab(id: closed.id)
+        callback("stale")
+
+        #expect(manager.tabs.count == 1)
+        #expect(manager.tabs.allSatisfy { $0.title == "zsh" })
+    }
+
+    @Test func titleChange_customTitleRemainsDisplayed() {
+        let manager = TabManager()
+        manager.addTab()
+        let id = manager.tabs[1].id
+        manager.renameTab(id: id, name: "Logs")
+
+        manager.moveTab(from: 1, to: 0)
+        reportTitle("tail", forTabID: id, in: manager)
+
+        let tab = manager.tabs.first { $0.id == id }!
+        #expect(tab.title == "tail")
+        #expect(tab.displayTitle == "Logs")
+    }
 }

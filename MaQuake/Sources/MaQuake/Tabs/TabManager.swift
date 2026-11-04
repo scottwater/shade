@@ -88,11 +88,11 @@ final class TabManager: ObservableObject {
     func addTab(in directory: String? = nil) {
         let tab = Tab(directory: directory)
         let tabID = tab.id
-        let index = tabs.count
 
-        // Wire PaneManager callbacks
+        // Wire PaneManager callbacks. Look the tab up by its stable ID when a callback fires:
+        // its index changes as tabs move or close, and a removed tab must not be written to.
         tab.paneManager?.onFocusedTitleChange = { [weak self] title in
-            guard let self, index < self.tabs.count, self.tabs[index].id == tabID else { return }
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tabID }) else { return }
             self.tabs[index].title = title
         }
 
