@@ -12,7 +12,8 @@ struct SettingsView: View {
     @ObservedObject var windowController: WindowController
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage("apiAccess") private var apiAccess: String = "ask"
-    @AppStorage("mcpAccess") private var mcpAccess: String = "ask"
+    @AppStorage(MCPAccess.defaultsKey) private var mcpAccess: String = MCPAccess.disabledValue
+    @State private var mcpTokenMessage: String?
     @AppStorage("confirmOnQuit") private var confirmOnQuit: Bool = false
     @AppStorage("restoreTabsOnLaunch") private var restoreTabsOnLaunch: Bool = true
     @AppStorage("disableAnimation") private var disableAnimation: Bool = false
@@ -181,17 +182,39 @@ struct SettingsView: View {
                             Spacer()
                         }
                         HStack {
-                            Picker("MCP server (HTTP, port \(String(MCPHTTPServer.defaultPort))):", selection: $mcpAccess) {
-                                Text("Enabled").tag("enabled")
-                                Text("Ask on first request").tag("ask")
-                                Text("Disabled").tag("disabled")
+                            Picker("MCP server (HTTP, port \(String(MCPHTTPServer.defaultPort))):", selection: Binding(
+                                get: { mcpAccess == MCPAccess.enabledValue ? MCPAccess.enabledValue : MCPAccess.disabledValue },
+                                set: { mcpAccess = $0 }
+                            )) {
+                                Text("Enabled").tag(MCPAccess.enabledValue)
+                                Text("Disabled").tag(MCPAccess.disabledValue)
                             }
                             .pickerStyle(.menu)
                             Spacer()
                         }
-                        Text("MCP server changes take effect after restart.")
+                        Text("MCP clients with the token can read terminal output and run commands as you. The server listens on this Mac's loopback address only and stops as soon as you disable it.")
                             .font(.caption)
                             .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if mcpAccess == MCPAccess.enabledValue {
+                            Text("Clients send Authorization: Bearer <token>. Token file: \(MCPAuthToken.shared.fileURL.path)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 12) {
+                                Button("Copy Token") { copyMCPToken() }
+                                    .buttonStyle(.bordered)
+                                Button("Rotate Token") { rotateMCPToken() }
+                                    .buttonStyle(.bordered)
+                                Spacer()
+                            }
+                            if let mcpTokenMessage {
+                                Text(mcpTokenMessage)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
                     .padding(8)
                 }
@@ -376,6 +399,26 @@ struct SettingsView: View {
         } else {
             shellTestResult = .ok
             shellPath = path
+        }
+    }
+
+    private func copyMCPToken() {
+        do {
+            let token = try MCPAuthToken.shared.current()
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(token, forType: .string)
+            mcpTokenMessage = "Token copied to the clipboard."
+        } catch {
+            mcpTokenMessage = "Could not read the token: \(error)"
+        }
+    }
+
+    private func rotateMCPToken() {
+        do {
+            try MCPAuthToken.shared.rotate()
+            mcpTokenMessage = "Token rotated. Clients using the old token are rejected; update them with the new one."
+        } catch {
+            mcpTokenMessage = "Could not rotate the token: \(error)"
         }
     }
 

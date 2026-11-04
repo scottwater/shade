@@ -4,27 +4,41 @@ import AppKit
 import MCP
 
 /// Embeds an MCP HTTP server inside the running GUI app.
-/// Listens on localhost:PORT, bridges HTTP to the MCP SDK's StatelessHTTPServerTransport.
-/// Tool calls are routed directly to ControlServer.handleRequest (no socket hop).
+/// Listens on 127.0.0.1:PORT and [::1]:PORT only, bridges HTTP to the MCP SDK's
+/// StatelessHTTPServerTransport, and requires the bearer token from `MCPAuthToken`
+/// on every request. Tool calls are routed directly to ControlServer.handleRequest (no socket hop).
 @MainActor
 final class MCPHTTPServer {
     private let port: UInt16
-    private var listener: NWListener?
+    private var listeners: [NWListener] = []
     private var mcpServer: Server?
     private var transport: StatelessHTTPServerTransport?
     private weak var controlServer: ControlServer?
+    private let tokenStore: MCPAuthToken
+    private var isRunning = false
     private var wakeObserver: Any?
     private var restartAttempts = 0
     private static let maxRestartAttempts = 5
 
     nonisolated static let defaultPort: UInt16 = 19876
 
-    init(controlServer: ControlServer, port: UInt16 = MCPHTTPServer.defaultPort) {
+    init(controlServer: ControlServer, port: UInt16 = MCPHTTPServer.defaultPort, tokenStore: MCPAuthToken? = nil) {
         self.controlServer = controlServer
         self.port = port
+        self.tokenStore = tokenStore ?? .shared
     }
 
     func start() {
+        // Create the token before accepting connections so the file exists for clients.
+        do {
+            _ = try tokenStore.current()
+        } catch {
+            print("MCPHTTPServer: not starting — could not create the MCP token: \(error)")
+            return
+        }
+        isRunning = true
+
+        // Default validators keep the SDK's Host/Origin (DNS-rebinding) checks.
         let transport = StatelessHTTPServerTransport()
         self.transport = transport
 
@@ -72,51 +86,71 @@ final class MCPHTTPServer {
     }
 
     func stop() {
+        isRunning = false
         if let obs = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             wakeObserver = nil
         }
-        listener?.cancel()
-        listener = nil
+        cancelListeners()
         Task {
             await transport?.disconnect()
         }
     }
 
+    private func cancelListeners() {
+        for listener in listeners { listener.cancel() }
+        listeners = []
+    }
+
     private func restartListener() {
+        guard isRunning else { return }
         guard restartAttempts < Self.maxRestartAttempts else {
             print("MCPHTTPServer: max restart attempts (\(Self.maxRestartAttempts)) reached — giving up")
             return
         }
         restartAttempts += 1
-        listener?.cancel()
-        listener = nil
+        cancelListeners()
         // Delay to let the port release
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.startListener()
+            guard let self, self.isRunning else { return }
+            self.startListener()
         }
     }
 
     // MARK: - HTTP listener (Network.framework)
 
+    /// Loopback addresses the listener binds to. Binding explicitly (rather than to the
+    /// wildcard address) keeps the port unreachable from other hosts.
+    nonisolated static let loopbackHosts: [NWEndpoint.Host] = [.ipv4(.loopback), .ipv6(.loopback)]
+
     private func startListener() {
-        do {
+        guard isRunning, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        for host in Self.loopbackHosts {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
-        } catch {
-            print("MCPHTTPServer: failed to create listener: \(error)")
-            return
+            params.requiredLocalEndpoint = .hostPort(host: host, port: nwPort)
+            let listener: NWListener
+            do {
+                listener = try NWListener(using: params)
+            } catch {
+                print("MCPHTTPServer: failed to create listener on \(host): \(error)")
+                continue
+            }
+            configure(listener, host: host)
+            listeners.append(listener)
+            listener.start(queue: .main)
         }
+    }
 
+    private func configure(_ listener: NWListener, host: NWEndpoint.Host) {
         let capturedPort = port
-        listener?.stateUpdateHandler = { [weak self] state in
+        listener.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
                 DispatchQueue.main.async { self?.restartAttempts = 0 }
-                print("MCPHTTPServer: listening on http://localhost:\(capturedPort)/mcp")
+                print("MCPHTTPServer: listening on \(host) port \(capturedPort), path /mcp")
             case .failed(let error):
-                print("MCPHTTPServer: listener failed: \(error) — restarting")
+                print("MCPHTTPServer: listener on \(host) failed: \(error) — restarting")
                 DispatchQueue.main.async {
                     self?.restartListener()
                 }
@@ -125,22 +159,36 @@ final class MCPHTTPServer {
             }
         }
 
-        listener?.newConnectionHandler = { [weak self] connection in
-            // Reject non-loopback connections for security
-            if let remote = connection.currentPath?.remoteEndpoint,
-               case .hostPort(let host, _) = remote {
-                let hostStr = "\(host)"
-                if hostStr != "127.0.0.1" && hostStr != "::1" && hostStr != "localhost" {
-                    print("MCPHTTPServer: rejected non-localhost connection from \(hostStr)")
-                    connection.cancel()
-                    return
-                }
+        listener.newConnectionHandler = { [weak self] connection in
+            // Only loopback peers. `connection.endpoint` is the remote endpoint of an
+            // inbound connection; anything else (or a non-address endpoint) is refused.
+            guard MCPLoopback.isLoopback(connection.endpoint) else {
+                print("MCPHTTPServer: rejected non-loopback connection from \(connection.endpoint)")
+                connection.cancel()
+                return
             }
             connection.start(queue: .global())
             MCPHTTPServer.receiveHTTP(connection, server: self)
         }
+    }
 
-        listener?.start(queue: .main)
+    // MARK: - Authentication
+
+    /// Gate run on every HTTP request before it reaches the MCP transport.
+    /// Returns an error response unless MCP is enabled, the server is running, and the
+    /// request carries `Authorization: Bearer <current token>`. Never logs the header.
+    func authorizationFailure(headers: [String: String]) -> HTTPResponse? {
+        guard isRunning, MCPAccess.isEnabled() else {
+            return .error(statusCode: 403, .invalidRequest("MCP access is disabled in macuake settings"))
+        }
+        guard let expected = try? tokenStore.current() else {
+            return .error(statusCode: 500, .internalError("MCP token unavailable"))
+        }
+        let header = headers.first(where: { $0.key.lowercased() == "authorization" })?.value
+        guard MCPAuthToken.isAuthorized(authorizationHeader: header, expected: expected) else {
+            return .error(statusCode: 401, .invalidRequest("Missing or invalid MCP bearer token"))
+        }
+        return nil
     }
 
     // MARK: - HTTP request handling (nonisolated static to avoid actor isolation in NW callbacks)
@@ -188,7 +236,7 @@ final class MCPHTTPServer {
             #if DEBUG
             print("MCPHTTPServer: \(parsed.method) \(parsed.path)")
             for (key, value) in parsed.headers {
-                print("MCPHTTPServer:   \(key): \(value)")
+                print("MCPHTTPServer:   \(key): \(redactedHeaderValue(key: key, value: value))")
             }
             if let body = parsed.body, let bodyStr = String(data: body, encoding: .utf8) {
                 let preview = bodyStr.prefix(200)
@@ -212,8 +260,12 @@ final class MCPHTTPServer {
             )
 
             Task { @MainActor in
-                guard let transport = server?.transport else {
+                guard let server, let transport = server.transport else {
                     connection.cancel()
+                    return
+                }
+                if let denied = server.authorizationFailure(headers: parsed.headers) {
+                    sendHTTPResponse(denied, on: connection)
                     return
                 }
                 let response = await transport.handleRequest(httpRequest)
@@ -226,6 +278,14 @@ final class MCPHTTPServer {
                 #endif
                 sendHTTPResponse(response, on: connection)
             }
+        }
+    }
+
+    /// Header values that carry credentials are replaced before any logging.
+    nonisolated static func redactedHeaderValue(key: String, value: String) -> String {
+        switch key.lowercased() {
+        case "authorization", "proxy-authorization", "cookie": return "<redacted>"
+        default: return value
         }
     }
 
@@ -282,6 +342,8 @@ final class MCPHTTPServer {
         case 200: statusLine = "HTTP/1.1 200 OK"
         case 202: statusLine = "HTTP/1.1 202 Accepted"
         case 400: statusLine = "HTTP/1.1 400 Bad Request"
+        case 401: statusLine = "HTTP/1.1 401 Unauthorized"
+        case 403: statusLine = "HTTP/1.1 403 Forbidden"
         case 404: statusLine = "HTTP/1.1 404 Not Found"
         case 405: statusLine = "HTTP/1.1 405 Method Not Allowed"
         case 500: statusLine = "HTTP/1.1 500 Internal Server Error"
@@ -437,31 +499,12 @@ final class MCPHTTPServer {
 
     // MARK: - Access control
 
-    @MainActor static var accessState: String {
-        get { UserDefaults.standard.string(forKey: "mcpAccess") ?? "ask" }
-        set { UserDefaults.standard.set(newValue, forKey: "mcpAccess") }
-    }
-
+    /// Defense in depth: requests are already authenticated in `authorizationFailure`,
+    /// but a tool call that races a disable is still refused here.
     @MainActor
     private func checkAccess() throws {
-        let state = Self.accessState
-        if state == "enabled" { return }
-        if state == "disabled" {
+        guard isRunning, MCPAccess.isEnabled() else {
             throw MCPError.internalError("MCP access disabled")
-        }
-        // "ask" — show dialog
-        let alert = NSAlert()
-        alert.messageText = "Allow MCP Access?"
-        alert.informativeText = "An MCP client is trying to control macuake via HTTP. Allow this?"
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Deny")
-        alert.alertStyle = .warning
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            Self.accessState = "enabled"
-        } else {
-            Self.accessState = "disabled"
-            throw MCPError.internalError("MCP access denied by user")
         }
     }
 

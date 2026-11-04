@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var controlServer: ControlServer?
     private var mcpHTTPServer: MCPHTTPServer?
+    private var mcpDefaultsObserver: Any?
     private var debugWindow: DebugTerminalWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -72,13 +73,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupHotkey()
         let cs = ControlServer(windowController: windowController)
         controlServer = cs
-        let mcpAccess = UserDefaults.standard.string(forKey: "mcpAccess") ?? "ask"
-        if mcpAccess != "disabled" {
+        syncMCPServer()
+        mcpDefaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncMCPServer() }
+        }
+        _ = SparkleUpdater.shared // Start automatic update checks
+    }
+
+    /// Starts the MCP server when the user has opted in and stops it as soon as they opt out.
+    private func syncMCPServer() {
+        let enabled = MCPAccess.isEnabled()
+        if enabled, mcpHTTPServer == nil, let cs = controlServer {
             let mcp = MCPHTTPServer(controlServer: cs)
             mcp.start()
             mcpHTTPServer = mcp
+        } else if !enabled, let mcp = mcpHTTPServer {
+            mcp.stop()
+            mcpHTTPServer = nil
         }
-        _ = SparkleUpdater.shared // Start automatic update checks
     }
 
     private func setupStatusItem() {

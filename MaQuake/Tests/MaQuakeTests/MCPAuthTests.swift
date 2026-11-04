@@ -1,0 +1,282 @@
+import Testing
+import Foundation
+import Network
+@testable import Macuake
+
+// MARK: - Helpers
+
+private func makeTempDirectory() -> URL {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("macuake-mcp-tests-\(UUID().uuidString)", isDirectory: true)
+    return dir.appendingPathComponent("support", isDirectory: true)
+}
+
+private func mode(of path: String) -> mode_t {
+    var info = stat()
+    _ = lstat(path, &info)
+    return info.st_mode & 0o777
+}
+
+// MARK: - Token store
+
+@MainActor
+@Suite struct MCPAuthTokenTests {
+
+    @Test func generatedTokensAreLongURLSafeAndUnique() throws {
+        let a = try MCPAuthToken.generateToken()
+        let b = try MCPAuthToken.generateToken()
+        #expect(a.count == 43) // 32 bytes, base64url without padding
+        #expect(a != b)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        #expect(a.unicodeScalars.allSatisfy { allowed.contains($0) })
+    }
+
+    @Test func currentCreatesOwnerOnlyFileAndDirectory() throws {
+        let store = MCPAuthToken(directory: makeTempDirectory())
+        let token = try store.current()
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
+        #expect(mode(of: store.fileURL.path) == 0o600)
+        #expect(mode(of: store.directory.path) == 0o700)
+        let onDisk = try String(contentsOf: store.fileURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(onDisk == token)
+    }
+
+    @Test func tokenPersistsAcrossStoreInstances() throws {
+        let dir = makeTempDirectory()
+        let first = try MCPAuthToken(directory: dir).current()
+        let second = try MCPAuthToken(directory: dir).current()
+        #expect(first == second)
+    }
+
+    @Test func rotateReplacesTokenOnDiskAndInMemory() throws {
+        let store = MCPAuthToken(directory: makeTempDirectory())
+        let old = try store.current()
+        let new = try store.rotate()
+        #expect(old != new)
+        #expect(try store.current() == new)
+        #expect(try MCPAuthToken(directory: store.directory).current() == new)
+        #expect(mode(of: store.fileURL.path) == 0o600)
+    }
+
+    @Test func tokenFileReadableByOthersIsReplaced() throws {
+        let dir = makeTempDirectory()
+        let old = try MCPAuthToken(directory: dir).current()
+        let path = dir.appendingPathComponent("mcp-token").path
+        chmod(path, 0o644)
+        let replaced = try MCPAuthToken(directory: dir).current()
+        #expect(replaced != old)
+        #expect(mode(of: path) == 0o600)
+    }
+}
+
+// MARK: - Header check, loopback check, redaction, opt-in
+
+@Suite struct MCPAuthCheckTests {
+    let token = "abcDEF123-_xyz"
+
+    @Test func acceptsMatchingBearerToken() {
+        #expect(MCPAuthToken.isAuthorized(authorizationHeader: "Bearer \(token)", expected: token))
+        #expect(MCPAuthToken.isAuthorized(authorizationHeader: "bearer \(token)", expected: token))
+    }
+
+    @Test func rejectsMissingWrongOrMalformedHeaders() {
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: nil, expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: "", expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: "Bearer ", expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: "Bearer wrong", expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: "Bearer \(token)x", expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: "Basic \(token)", expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: token, expected: token))
+        #expect(!MCPAuthToken.isAuthorized(authorizationHeader: "Bearer ", expected: ""))
+    }
+
+    @Test func loopbackEndpointsAreAccepted() {
+        let port = NWEndpoint.Port(rawValue: 1234)!
+        #expect(MCPLoopback.isLoopback(.hostPort(host: .ipv4(.loopback), port: port)))
+        #expect(MCPLoopback.isLoopback(.hostPort(host: "127.0.0.2", port: port)))
+        #expect(MCPLoopback.isLoopback(.hostPort(host: .ipv6(.loopback), port: port)))
+        #expect(MCPLoopback.isLoopback(.hostPort(host: "::ffff:127.0.0.1", port: port)))
+    }
+
+    @Test func nonLoopbackEndpointsAreRejected() {
+        let port = NWEndpoint.Port(rawValue: 1234)!
+        #expect(!MCPLoopback.isLoopback(.hostPort(host: "192.168.1.10", port: port)))
+        #expect(!MCPLoopback.isLoopback(.hostPort(host: "10.0.0.1", port: port)))
+        #expect(!MCPLoopback.isLoopback(.hostPort(host: "fe80::1", port: port)))
+        #expect(!MCPLoopback.isLoopback(.hostPort(host: "::ffff:192.168.1.10", port: port)))
+        #expect(!MCPLoopback.isLoopback(.hostPort(host: .name("localhost", nil), port: port)))
+        #expect(!MCPLoopback.isLoopback(.unix(path: "/tmp/x.sock")))
+    }
+
+    @Test func credentialHeadersAreRedactedForLogging() {
+        #expect(MCPHTTPServer.redactedHeaderValue(key: "Authorization", value: "Bearer secret") == "<redacted>")
+        #expect(MCPHTTPServer.redactedHeaderValue(key: "authorization", value: "Bearer secret") == "<redacted>")
+        #expect(MCPHTTPServer.redactedHeaderValue(key: "Content-Type", value: "application/json") == "application/json")
+    }
+
+    @Test func mcpIsDisabledByDefaultAndForLegacyAsk() {
+        let suite = "macuake-mcp-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(!MCPAccess.isEnabled(defaults))
+        defaults.set("ask", forKey: MCPAccess.defaultsKey)
+        #expect(!MCPAccess.isEnabled(defaults))
+        defaults.set("disabled", forKey: MCPAccess.defaultsKey)
+        #expect(!MCPAccess.isEnabled(defaults))
+        defaults.set("enabled", forKey: MCPAccess.defaultsKey)
+        #expect(MCPAccess.isEnabled(defaults))
+    }
+}
+
+// MARK: - Live listener
+
+/// Sends a raw HTTP request (so Host and other headers can be spoofed) and returns the
+/// status code, or nil when the connection fails or is closed without a response.
+private func rawHTTPStatus(host: NWEndpoint.Host, port: UInt16, request: String) async -> Int? {
+    let connection = NWConnection(host: host, port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    let queue = DispatchQueue(label: "mcp-test-client")
+    let response: Data? = await withCheckedContinuation { continuation in
+        var finished = false
+        func finish(_ data: Data?) {
+            guard !finished else { return }
+            finished = true
+            connection.cancel()
+            continuation.resume(returning: data)
+        }
+        var buffer = Data()
+        func receive() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
+                if let data { buffer.append(data) }
+                if isComplete || error != nil { finish(buffer.isEmpty ? nil : buffer) } else { receive() }
+            }
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                connection.send(content: request.data(using: .utf8), completion: .contentProcessed { _ in receive() })
+            case .failed, .cancelled:
+                finish(buffer.isEmpty ? nil : buffer)
+            case .waiting:
+                finish(nil) // e.g. connection refused
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 5) { finish(buffer.isEmpty ? nil : buffer) }
+    }
+    guard let response, let text = String(data: response, encoding: .utf8),
+          let statusLine = text.components(separatedBy: "\r\n").first else { return nil }
+    let parts = statusLine.split(separator: " ")
+    return parts.count >= 2 ? Int(parts[1]) : nil
+}
+
+private func initializeRequest(port: UInt16, hostHeader: String? = nil, authorization: String?) -> String {
+    let body = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#
+    var lines = [
+        "POST /mcp HTTP/1.1",
+        "Host: \(hostHeader ?? "127.0.0.1:\(port)")",
+        "Content-Type: application/json",
+        "Accept: application/json, text/event-stream",
+        "Content-Length: \(body.utf8.count)",
+    ]
+    if let authorization { lines.append("Authorization: \(authorization)") }
+    return lines.joined(separator: "\r\n") + "\r\n\r\n" + body
+}
+
+/// First non-loopback IPv4 address of this Mac, if any.
+private func lanIPv4Address() -> String? {
+    var ifaddr: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+    defer { freeifaddrs(ifaddr) }
+    for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+        guard let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count),
+                          nil, 0, NI_NUMERICHOST) == 0 else { continue }
+        let ip = String(cString: host)
+        if !ip.hasPrefix("127.") { return ip }
+    }
+    return nil
+}
+
+@MainActor
+@Suite(.serialized)
+struct MCPHTTPServerAuthTests {
+
+    private func withServer(_ body: (MCPHTTPServer, MCPAuthToken, UInt16) async throws -> Void) async throws {
+        let previous = UserDefaults.standard.string(forKey: MCPAccess.defaultsKey)
+        UserDefaults.standard.set(MCPAccess.enabledValue, forKey: MCPAccess.defaultsKey)
+        defer { UserDefaults.standard.set(previous, forKey: MCPAccess.defaultsKey) }
+
+        let port = UInt16.random(in: 20000...29999)
+        let store = MCPAuthToken(directory: makeTempDirectory())
+        let control = ControlServer(windowController: WindowController(), socketPath: "/dev/null", startImmediately: false)
+        let server = MCPHTTPServer(controlServer: control, port: port, tokenStore: store)
+        server.start()
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300)) // let the listeners become ready
+        try await body(server, store, port)
+    }
+
+    @Test func requestsWithoutValidTokenAreRejected() async throws {
+        try await withServer { _, _, port in
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: nil)) == 401)
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: "Bearer nope")) == 401)
+        }
+    }
+
+    @Test func authorizedClientWorksOverIPv4AndIPv6() async throws {
+        try await withServer { _, store, port in
+            let auth = "Bearer \(try store.current())"
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: auth)) == 200)
+            #expect(await rawHTTPStatus(host: "::1", port: port, request: initializeRequest(port: port, hostHeader: "[::1]:\(port)", authorization: auth)) == 200)
+        }
+    }
+
+    @Test func rotationInvalidatesOldToken() async throws {
+        try await withServer { _, store, port in
+            let old = try store.current()
+            let new = try store.rotate()
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: "Bearer \(old)")) == 401)
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: "Bearer \(new)")) == 200)
+        }
+    }
+
+    @Test func disablingRefusesRequestsImmediately() async throws {
+        try await withServer { _, store, port in
+            let auth = "Bearer \(try store.current())"
+            UserDefaults.standard.set(MCPAccess.disabledValue, forKey: MCPAccess.defaultsKey)
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: auth)) == 403)
+        }
+    }
+
+    @Test func stoppedServerAcceptsNoConnections() async throws {
+        try await withServer { server, store, port in
+            let auth = "Bearer \(try store.current())"
+            server.stop()
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(await rawHTTPStatus(host: "127.0.0.1", port: port, request: initializeRequest(port: port, authorization: auth)) == nil)
+        }
+    }
+
+    @Test func spoofedHostHeaderIsRejectedEvenWithToken() async throws {
+        try await withServer { _, store, port in
+            let auth = "Bearer \(try store.current())"
+            let status = await rawHTTPStatus(host: "127.0.0.1", port: port,
+                                             request: initializeRequest(port: port, hostHeader: "evil.example:\(port)", authorization: auth))
+            #expect(status != nil && status != 200)
+        }
+    }
+
+    @Test func lanAddressIsNotReachable() async throws {
+        guard let lan = lanIPv4Address() else { return } // no network interface on this machine
+        try await withServer { _, store, port in
+            let auth = "Bearer \(try store.current())"
+            let status = await rawHTTPStatus(host: NWEndpoint.Host(lan), port: port,
+                                             request: initializeRequest(port: port, hostHeader: "127.0.0.1:\(port)", authorization: auth))
+            #expect(status == nil)
+        }
+    }
+}
