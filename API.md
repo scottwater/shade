@@ -108,15 +108,15 @@ Close a session (pane) by `session_id`, or a whole tab by `tab_id`. With neither
 {"action":"close-session", "session_id":"UUID", "force":true}
 ```
 
-The API never prompts. A close that would end running work is refused unless you pass `"force": true`; for a tab, every pane is checked. Nothing is closed when the request is refused:
+The API never prompts. Closing a busy session is refused unless you pass `"force": true`; for a tab, every pane is checked. Nothing is closed when the request is refused (the error text is fixed; it is not specific to what the session is doing):
 
 ```json
 {"ok":false, "error":"session busy: a process is still running; pass \"force\": true to close anyway", "busy_session_ids":["UUID"]}
 ```
 
-A session counts as busy by Ghostty's `confirm-close-surface` check. With the default setting, a shell sitting at its prompt is idle (this needs Ghostty's shell integration; without it every live session counts as busy). Set `confirm-close-surface = false` in your Ghostty config to treat every session as idle, or `always` to treat every session as busy.
+A session counts as busy when Ghostty cannot tell its shell is idle at a prompt. This is Ghostty's `confirm-close-surface` check. Telling an idle prompt apart needs Ghostty's shell integration; without it, every live shell counts as busy, even one sitting at its prompt. macuake loads shell integration when it finds Ghostty's resources: `GHOSTTY_RESOURCES_DIR`, `/Applications/Ghostty.app`, or a Homebrew install of Ghostty (`/opt/homebrew/share/ghostty` or `/usr/local/share/ghostty`); `shell-integration = detect` in your Ghostty config (the default) then sets it up for shells Ghostty supports. Set `confirm-close-surface = false` in your Ghostty config to treat every session as idle, or `always` to treat every session as busy.
 
-The app applies the same check to closes made from the UI (⌘W, a tab's close button, middle-click, Close Pane) and to quitting: it asks before ending running work. Settings → "Always confirm before quitting" (off by default) also asks before quitting when every shell is idle.
+The app applies the same check to closes made from the UI (⌘W, a tab's close button, middle-click, Close Pane) and to quitting: it asks before closing a busy session. Settings → "Always confirm before quitting" (off by default) also asks before quitting when every shell is idle.
 
 ### Terminal I/O
 

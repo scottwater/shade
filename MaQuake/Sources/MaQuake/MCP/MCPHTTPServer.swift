@@ -362,13 +362,13 @@ final class MCPHTTPServer {
                     "direction": .object(["type": .string("string"), "description": .string("Pane navigation: next or prev")])
                 ])
              ])),
-        Tool(name: "close_session", description: "Close a session (pane) or a tab. If last pane, tab closes too. Refuses with a \"session busy\" error and busy_session_ids when a process is still running, unless force is true.",
+        Tool(name: "close_session", description: "Close a session (pane) or a tab. If last pane, tab closes too. Refuses with a \"session busy\" error and busy_session_ids when a session is busy, unless force is true. A session counts as busy when Ghostty cannot tell its shell is idle at a prompt, which needs Ghostty shell integration; without it every live shell counts as busy.",
              inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
                     "session_id": .object(["type": .string("string"), "description": .string("Session (pane) ID to close")]),
                     "tab_id": .object(["type": .string("string"), "description": .string("Tab ID to close (all panes)")]),
-                    "force": .object(["type": .string("boolean"), "description": .string("Close even if a process is still running, ending it. Defaults to false.")])
+                    "force": .object(["type": .string("boolean"), "description": .string("Close even a busy session, ending whatever runs in it. Defaults to false.")])
                 ])
              ])),
         Tool(name: "execute", description: "Execute a shell command in a session. Sends text and presses Enter.",

@@ -69,7 +69,7 @@ struct SettingsView: View {
                         }
                         HStack {
                             Toggle("Always confirm before quitting", isOn: $confirmOnQuit)
-                                .help("macuake always asks before closing or quitting while a command is running. Turn this on to be asked even when every shell is idle.")
+                                .help("macuake always asks before closing or quitting a busy session. A session counts as busy unless Ghostty can tell its shell is idle at a prompt, which needs Ghostty's shell integration; without it, every live shell counts as busy. Shell integration loads when macuake finds Ghostty's resources (Ghostty.app in /Applications, a Homebrew install, or GHOSTTY_RESOURCES_DIR). Turn this on to be asked even when every shell is idle.")
                             Spacer()
                         }
                         HStack {
