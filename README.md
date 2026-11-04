@@ -40,6 +40,8 @@ cd macuake
 swift build                   # debug build
 ```
 
+To build a signed app bundle, run `./scripts/build-install.sh`. It writes `build/Macuake.app` and changes nothing outside the repo. Add `--install` to install it as `/Applications/Macuake_dev.app`, or `--universal` / `--arch x86_64` to choose architectures. Without a Developer ID identity it signs ad-hoc. Run `./scripts/build-install.sh --help` for details.
+
 ## Usage
 
 Launch macuake — it lives in the menu bar (no Dock icon). Press `Option+Space` to toggle.
