@@ -18,6 +18,10 @@ protocol TerminalBackend: AnyObject {
     /// running command or an editor. Closing an idle shell does not need confirmation.
     var needsConfirmQuit: Bool { get }
 
+    /// Answers an open clipboard prompt as denied and takes its sheet down. Does nothing
+    /// when no prompt is open, so the request is completed exactly once.
+    func denyPendingClipboardRequest()
+
     // Styling
     func applyFont(_ font: NSFont)
     func applyColors(
@@ -45,6 +49,7 @@ protocol TerminalBackend: AnyObject {
 extension TerminalBackend {
     func createSplitBackend() -> TerminalBackend? { nil }
     var needsConfirmQuit: Bool { false }
+    func denyPendingClipboardRequest() {}
 }
 
 protocol TerminalBackendDelegate: AnyObject {

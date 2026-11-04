@@ -13,7 +13,7 @@ private struct Reply: Equatable {
 /// A backend wired to a private pasteboard and fake Ghostty plumbing, since tests have no surface.
 @MainActor
 private final class Harness {
-    let backend = GhosttyBackend()
+    let backend: GhosttyBackend
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("macuake.tests.\(UUID().uuidString)"))
     var replies: [Reply] = []
     var presented: [ClipboardConfirmationRequest] = []
@@ -27,7 +27,8 @@ private final class Harness {
 
     var userdata: UnsafeMutableRawPointer { Unmanaged.passUnretained(backend).toOpaque() }
 
-    init() {
+    init(backend: GhosttyBackend = GhosttyBackend()) {
+        self.backend = backend
         backend.pasteboard = pasteboard
         backend.clipboardPresenter = { [unowned self] in presented.append($0) }
         backend.clipboardReplySink = { [unowned self] text, state, confirmed in
@@ -406,6 +407,41 @@ struct ClipboardRequestRoutingTests {
         #expect(wc.panel.isPresented == (wc.state == .visible))
         wc.hide()
         #expect(!wc.panel.isPresented)
+    }
+
+    @Test func hidingPanelWithOpenPrompt_deniesOnceAndTakesSheetDown() async throws {
+        UserDefaults.standard.set(true, forKey: "disableAnimation")
+        defer { UserDefaults.standard.removeObject(forKey: "disableAnimation") }
+        let wc = WindowController()
+        wc.show()
+        await drainMainQueue()
+        #expect(wc.panel.isPresented)
+
+        // Wire the panel's own pane to the fake Ghostty plumbing and show its sheet on the panel.
+        let backend = try #require(wc.tabManager.activeTab?.paneManager?.focusedBackend as? GhosttyBackend)
+        let h = Harness(backend: backend)
+        h.backend.clipboardPresenter = nil
+        if backend.view.window !== wc.panel { wc.panel.contentView?.addSubview(backend.view) }
+        let view = backend.focusableView as! GhosttyTerminalView
+        h.confirmationKind = GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ
+        h.setClipboard("secret")
+        _ = h.read(state: fakeState(10))
+        let id = try #require(h.backend.pendingClipboardRequest?.id)
+        #expect(view.clipboardAlert != nil)
+
+        wc.hide()
+        #expect(h.replies.filter(\.confirmed) == [Reply(text: "", state: fakeState(10), confirmed: true)])
+        #expect(h.backend.pendingClipboardRequest == nil)
+        #expect(view.clipboardAlert == nil)
+        #expect(wc.panel.attachedSheet == nil)
+
+        // The sheet's late answer and a later show must not send a second reply.
+        h.backend.resolveClipboardRequest(id: id, decision: .approve)
+        wc.show()
+        await drainMainQueue()
+        #expect(view.clipboardAlert == nil)
+        #expect(h.replies.filter(\.confirmed).count == 1)
+        backend.terminate()
     }
 
     @Test func prompt_buttonsMapToDecisions() {

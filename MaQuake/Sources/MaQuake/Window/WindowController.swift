@@ -165,7 +165,8 @@ final class WindowController: ObservableObject {
                     if self.isPinned {
                         // Pinned: stay visible but release keyboard focus
                         self.panel.resignKey()
-                    } else {
+                    } else if self.panel.attachedSheet == nil {
+                        // A sheet is waiting on the user; switching away must not answer it.
                         self.hide()
                     }
                 }
@@ -327,7 +328,8 @@ final class WindowController: ObservableObject {
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                if self.state == .visible && !self.isPinned {
+                // A click elsewhere is focus loss, so it leaves an open sheet alone.
+                if self.state == .visible && !self.isPinned && self.panel.attachedSheet == nil {
                     self.hide()
                 }
             }
@@ -434,8 +436,11 @@ final class WindowController: ObservableObject {
     func hide() {
         guard state == .visible else { return }
         // A sheet would stay attached to the slid-away panel where nobody can answer it,
-        // and a pending quit would wait on it, so hiding answers the prompt as cancelled.
+        // and a pending quit would wait on it, so hiding answers every prompt: a close
+        // prompt as cancelled and clipboard prompts as denied. Focus loss never gets here
+        // while a sheet is attached; only an explicit hide (hotkey, API, MCP) does.
         cancelCloseConfirmation()
+        tabManager.denyPendingClipboardRequests()
         panel.isPresented = false
 
         if UserDefaults.standard.bool(forKey: "disableAnimation") {

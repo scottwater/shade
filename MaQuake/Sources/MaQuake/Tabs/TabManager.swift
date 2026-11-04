@@ -106,6 +106,13 @@ final class TabManager: ObservableObject {
         focusTerminalInActiveTab()
     }
 
+    /// Denies every pane's open clipboard prompt, in every tab.
+    func denyPendingClipboardRequests() {
+        for tab in tabs {
+            tab.paneManager?.rootPane.denyPendingClipboardRequests()
+        }
+    }
+
     func closeTab(id: String) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
 

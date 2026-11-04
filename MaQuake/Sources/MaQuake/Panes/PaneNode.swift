@@ -57,6 +57,17 @@ indirect enum PaneNode: Identifiable {
         }
     }
 
+    /// Denies the open clipboard prompt, if any, in every pane of this subtree.
+    func denyPendingClipboardRequests() {
+        switch self {
+        case .leaf(_, let backend):
+            backend.denyPendingClipboardRequest()
+        case .split(_, _, let first, let second, _):
+            first.denyPendingClipboardRequests()
+            second.denyPendingClipboardRequests()
+        }
+    }
+
     /// Terminate all backends in this subtree.
     func terminateAll() {
         switch self {

@@ -368,7 +368,8 @@ final class GhosttyBackend: NSObject, TerminalBackend {
         clipboardConfirmations.resolve(id: id, decision: decision)
     }
 
-    private func denyPendingClipboardRequest() {
+    /// Used when the pane closes and when the panel is hidden on purpose.
+    func denyPendingClipboardRequest() {
         guard clipboardConfirmations.resolvePending(.deny) else { return }
         surfaceView.dismissClipboardConfirmation()
     }
