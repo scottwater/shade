@@ -97,12 +97,24 @@ Switch to a tab by session ID or index.
 
 #### `close-session`
 
-Close a tab. If no `session_id`, closes the active tab.
+Close a session (pane) by `session_id`, or a whole tab by `tab_id`. With neither, closes the focused pane of the active tab. Closing a tab's last pane closes the tab.
 
 ```json
 {"action":"close-session"}
 {"action":"close-session", "session_id":"UUID"}
+{"action":"close-session", "tab_id":"TAB_ID"}
+{"action":"close-session", "session_id":"UUID", "force":true}
 ```
+
+The API never prompts. A close that would end running work is refused unless you pass `"force": true`; for a tab, every pane is checked. Nothing is closed when the request is refused:
+
+```json
+{"ok":false, "error":"session busy: a process is still running; pass \"force\": true to close anyway", "busy_session_ids":["UUID"]}
+```
+
+A session counts as busy by Ghostty's `confirm-close-surface` check. With the default setting, a shell sitting at its prompt is idle (this needs Ghostty's shell integration; without it every live session counts as busy). Set `confirm-close-surface = false` in your Ghostty config to treat every session as idle, or `always` to treat every session as busy.
+
+The app applies the same check to closes made from the UI (⌘W, a tab's close button, middle-click, Close Pane) and to quitting: it asks before ending running work. Settings → "Always confirm before quitting" (off by default) also asks before quitting when every shell is idle.
 
 ### Terminal I/O
 
@@ -161,6 +173,7 @@ Supported keys: `c` (Ctrl+C), `d` (Ctrl+D), `z` (Ctrl+Z), `a`, `e`, `k`, `l`, `u
 
 ```json
 {"ok":false, "error":"session not found"}
+{"ok":false, "error":"session busy: ...", "busy_session_ids":["UUID"]}
 {"ok":false, "error":"not a terminal tab"}
 {"ok":false, "error":"missing command"}
 {"ok":false, "error":"unknown action: foo"}

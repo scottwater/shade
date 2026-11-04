@@ -425,12 +425,13 @@ final class MCPHTTPServer {
                     "direction": .object(["type": .string("string"), "description": .string("Pane navigation: next or prev")])
                 ])
              ])),
-        Tool(name: "close_session", description: "Close a session (pane) or a tab. If last pane, tab closes too.",
+        Tool(name: "close_session", description: "Close a session (pane) or a tab. If last pane, tab closes too. Refuses with a \"session busy\" error and busy_session_ids when a process is still running, unless force is true.",
              inputSchema: .object([
                 "type": .string("object"),
                 "properties": .object([
                     "session_id": .object(["type": .string("string"), "description": .string("Session (pane) ID to close")]),
-                    "tab_id": .object(["type": .string("string"), "description": .string("Tab ID to close (all panes)")])
+                    "tab_id": .object(["type": .string("string"), "description": .string("Tab ID to close (all panes)")]),
+                    "force": .object(["type": .string("boolean"), "description": .string("Close even if a process is still running, ending it. Defaults to false.")])
                 ])
              ])),
         Tool(name: "execute", description: "Execute a shell command in a session. Sends text and presses Enter.",

@@ -307,12 +307,18 @@ final class ControlServer {
         return jsonError("provide session_id, tab_id, index, or direction")
     }
 
+    /// Refuses to end running work unless the caller passes `"force": true`. A pane counts as
+    /// busy by Ghostty's confirm-close check (see `TerminalBackend.needsConfirmQuit`).
     @MainActor
     private func handleClose(_ json: [String: Any], _ wc: WindowController) -> String {
+        let force = json["force"] as? Bool ?? false
         // Close a session (pane) — if last pane, closes the tab
         if let sid = json["session_id"] as? String {
-            guard let (_, tab, pm) = findSession(sid, wc) else {
+            guard let (_, _, pm) = findSession(sid, wc) else {
                 return jsonError("session not found: \(sid)")
+            }
+            if !force, let refusal = busyRefusal(pm.rootPane.busyLeafIDs.filter { $0 == sid }) {
+                return refusal
             }
             let wasLastPane = pm.rootPane.leafCount == 1
             pm.closePane(id: sid)
@@ -327,15 +333,31 @@ final class ControlServer {
             guard wc.tabManager.tabs.contains(where: { $0.id == tabID }) else {
                 return jsonError("tab not found: \(tabID)")
             }
+            if !force, let refusal = busyRefusal(wc.tabManager.busySessionIDs(inTab: tabID)) {
+                return refusal
+            }
             wc.tabManager.closeTab(id: tabID)
             return jsonOK()
         }
         // Close focused pane in active tab
         if let tab = wc.tabManager.activeTab, let pm = tab.paneManager {
-            pm.closePane(id: pm.focusedPaneID)
+            let sid = pm.focusedPaneID
+            if !force, let refusal = busyRefusal(pm.rootPane.busyLeafIDs.filter { $0 == sid }) {
+                return refusal
+            }
+            pm.closePane(id: sid)
             return jsonOK(["pane_count": pm.rootPane.leafIDs.count])
         }
         return jsonOK()
+    }
+
+    /// The error for a close that would end running work, naming the busy sessions.
+    private func busyRefusal(_ busySessionIDs: [String]) -> String? {
+        guard !busySessionIDs.isEmpty else { return nil }
+        return jsonFailure(
+            "session busy: a process is still running; pass \"force\": true to close anyway",
+            ["busy_session_ids": busySessionIDs]
+        )
     }
 
     @MainActor
@@ -572,6 +594,18 @@ func jsonOK(_ data: [String: Any] = [:]) -> String {
     guard let json = try? JSONSerialization.data(withJSONObject: result),
           let str = String(data: json, encoding: .utf8) else {
         return "{\"ok\":true}"
+    }
+    return str
+}
+
+/// An error response that also carries data, such as the sessions that blocked a close.
+func jsonFailure(_ message: String, _ data: [String: Any]) -> String {
+    var result: [String: Any] = data
+    result["ok"] = false
+    result["error"] = message
+    guard let json = try? JSONSerialization.data(withJSONObject: result),
+          let str = String(data: json, encoding: .utf8) else {
+        return jsonError(message)
     }
     return str
 }
