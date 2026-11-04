@@ -21,20 +21,16 @@ One hotkey. Instant terminal. `Option+Space` slides it down from the top of any 
 
 ## Install
 
-Download from [Releases](https://github.com/menemy/macuake/releases), or:
+This fork has no prebuilt downloads or Homebrew cask, so install it by [building from source](#build-from-source).
 
-```bash
-curl -LO https://github.com/menemy/macuake/releases/latest/download/Macuake.dmg
-open Macuake.dmg
-# Drag to /Applications
-```
+The DMG on [upstream's releases page](https://github.com/menemy/macuake/releases) and upstream's Homebrew cask install **upstream macuake, not this fork**. That app has upstream's bundle identity and turns on Sparkle updates from upstream's feed. See [Fork identity and updates](#fork-identity-and-updates).
 
 ### Build from source
 
 Requires: macOS 14+, full Xcode with a Swift 6.x toolchain (the command line tools alone are not enough), and [Zig 0.15.x](https://ziglang.org/download/) to build GhosttyKit (`brew install zig@0.15`).
 
 ```bash
-git clone --recursive https://github.com/menemy/macuake.git
+git clone --recursive https://github.com/scottwater/macuake.git
 cd macuake
 ./scripts/build-ghostty.sh     # build GhosttyKit xcframework
 ./scripts/build-install.sh     # build and sign build/Macuake.app
@@ -50,7 +46,7 @@ swift build -Xswiftc -swift-version -Xswiftc 5
 
 ### Fork identity and updates
 
-This is a personal fork of [menemy/macuake](https://github.com/menemy/macuake). It uses its own bundle identifier, `com.scottw.macuake`, so it doesn't share an identity with upstream builds (`com.maquake.app`) or the Homebrew cask.
+This is a personal fork of [menemy/macuake](https://github.com/menemy/macuake). It uses its own bundle identifier, `com.scottw.macuake`, so it doesn't share an identity with upstream builds (`com.maquake.app`, from upstream's DMG or Homebrew cask). The fork's release workflow publishes no Homebrew cask.
 
 - **Settings start fresh.** The fork keeps its preferences in `~/Library/Preferences/com.scottw.macuake.plist`. Nothing is copied from an upstream install, on purpose: upstream preferences can hold API and MCP permissions you granted to that app, and the fork shouldn't inherit them silently. A fresh fork starts with the MCP server disabled and socket API access unset. Set your hotkey, appearance and access choices again in Settings. To reset the fork's preferences, quit it and run `defaults delete com.scottw.macuake`.
 - **No automatic updates.** `MaQuake/Resources/Info.plist` has no `SUFeedURL` or `SUPublicEDKey`, so Sparkle never starts and the fork never offers or installs upstream releases. The Check for Updates menu item and the Updates settings are hidden. Update by pulling and rebuilding.
