@@ -207,6 +207,25 @@ if ! otool -l "$BINARY" | grep -q "path @executable_path/../Frameworks "; then
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$BINARY"
 fi
 
+# Swift runtime libraries the binary loads through @rpath (back-deployment
+# shims such as libswiftCompatibilitySpan) are missing from /usr/lib/swift on
+# older macOS releases, so embed them the way Xcode does, then check that every
+# one the binary names is present with every architecture being built.
+FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
+xcrun swift-stdlib-tool --copy --platform macosx \
+    --scan-executable "$BINARY" --destination "$FRAMEWORKS_DIR" \
+    || die "swift-stdlib-tool could not copy the Swift runtime libraries"
+for lib in $(otool -L "$BINARY" | awk '$1 ~ /^@rpath\/libswift.*\.dylib$/ { sub("@rpath/", "", $1); print $1 }'); do
+    [ -f "$FRAMEWORKS_DIR/$lib" ] \
+        || die "$BINARY links @rpath/$lib, but the toolchain at $(xcrun --find swift) doesn't provide it.
+Install full Xcode with a Swift 6.x toolchain and select it with: sudo xcode-select -s /Applications/Xcode.app"
+    for arch in "${ARCHS[@]}"; do
+        lipo "$FRAMEWORKS_DIR/$lib" -verify_arch "$arch" \
+            || die "embedded $lib has no $arch slice"
+    done
+    echo "    swift runtime: $lib"
+done
+
 # --- Sign inside-out and verify ----------------------------------------------
 
 echo "==> Signing..."
@@ -217,6 +236,11 @@ sign() {
 for bundle in "$APP_BUNDLE"/Contents/Resources/*.bundle; do
     [ -d "$bundle" ] || continue
     sign "$bundle"
+done
+
+for dylib in "$FRAMEWORKS_DIR"/*.dylib; do
+    [ -f "$dylib" ] || continue
+    sign "$dylib"
 done
 
 SPARKLE_B="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework/Versions/B"
