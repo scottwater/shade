@@ -2,6 +2,9 @@ import Foundation
 import AppKit
 import SwiftUI
 import GhosttyKit
+import os.log
+
+private let controlLog = OSLog(subsystem: "com.macuake", category: "ControlServer")
 
 /// Unix domain socket server for external control (sideshell-compatible API).
 /// Listens at /tmp/macuake.sock, accepts JSON requests, returns JSON responses.
@@ -20,9 +23,19 @@ final class ControlServer {
         set { UserDefaults.standard.set(newValue, forKey: "apiAccess") }
     }
 
-    init(windowController: WindowController, socketPath: String = "/tmp/macuake.sock", startImmediately: Bool = true) {
+    /// Whether the socket is being served, or why not. Mirrored to the status board.
+    private(set) var status: ServerStatus = .stopped
+    private let statusBoard: ServerStatusBoard?
+    /// True only while this server's own socket file is at `socketPath`, so stopping never
+    /// removes a socket another process is serving.
+    private var ownsSocketPath = false
+
+    /// `statusBoard` defaults to the shared board. Create the server on the main thread.
+    init(windowController: WindowController, socketPath: String = "/tmp/macuake.sock", startImmediately: Bool = true,
+         statusBoard: ServerStatusBoard? = nil) {
         self.socketPath = socketPath
         self.windowController = windowController
+        self.statusBoard = statusBoard
         if startImmediately { start() }
     }
 
@@ -32,26 +45,71 @@ final class ControlServer {
 
     // MARK: - Socket lifecycle
 
-    private func start() {
-        unlink(socketPath)
+    private func setStatus(_ newStatus: ServerStatus) {
+        status = newStatus
+        let board = statusBoard
+        let publish: @MainActor () -> Void = { (board ?? .shared).controlSocket = newStatus }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { publish() }
+        } else {
+            DispatchQueue.main.async { publish() }
+        }
+    }
 
-        serverSocket = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard serverSocket >= 0 else { return }
+    private func fail(_ reason: String) {
+        os_log(.error, log: controlLog, "Socket API not listening: %{public}@", reason)
+        setStatus(.failed(reason))
+    }
 
+    /// Fills a Unix socket address for `path`, or returns nil when the path does not fit.
+    static func socketAddress(for path: String) -> sockaddr_un? {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let pathLen = MemoryLayout.size(ofValue: addr.sun_path)
-        guard socketPath.utf8.count < pathLen else {
-            print("ControlServer: socket path too long (\(socketPath.utf8.count) >= \(pathLen))")
-            close(serverSocket)
-            serverSocket = -1
-            return
-        }
+        guard path.utf8.count < pathLen else { return nil }
         withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            socketPath.withCString { cstr in
+            path.withCString { cstr in
                 let dest = UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: CChar.self)
                 _ = strlcpy(dest, cstr, pathLen)
             }
+        }
+        return addr
+    }
+
+    /// True when a process is accepting connections on the socket at `path`. A leftover file
+    /// from a process that exited refuses the connection, so it is safe to replace.
+    static func isSocketLive(at path: String) -> Bool {
+        guard var addr = socketAddress(for: path) else { return false }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        // The other server sees a connection that closes without a request and ignores it.
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        return result == 0
+    }
+
+    private func start() {
+        setStatus(.starting)
+        guard var addr = Self.socketAddress(for: socketPath) else {
+            fail("socket path is too long (\(socketPath.utf8.count) bytes): \(socketPath)")
+            return
+        }
+        // Another macuake (such as upstream's build) may already serve this path. Removing
+        // its socket would silently take its clients, so leave it and report the clash.
+        if Self.isSocketLive(at: socketPath) {
+            fail("\(socketPath) is in use by another running macuake. Quit it, then relaunch this one.")
+            return
+        }
+        unlink(socketPath)
+
+        serverSocket = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard serverSocket >= 0 else {
+            fail("could not create a socket: \(String(cString: strerror(errno)))")
+            return
         }
 
         let bindOK = withUnsafePointer(to: &addr) { ptr in
@@ -60,10 +118,13 @@ final class ControlServer {
             }
         }
         guard bindOK == 0 else {
+            let reason = String(cString: strerror(errno))
             close(serverSocket)
             serverSocket = -1
+            fail("could not bind \(socketPath): \(reason)")
             return
         }
+        ownsSocketPath = true
 
         // Owner-only access (sideshell runs as same user)
         chmod(socketPath, 0o700)
@@ -83,12 +144,17 @@ final class ControlServer {
         }
         source.resume()
         readSource = source
+        setStatus(.listening(socketPath))
     }
 
     func stop() {
         readSource?.cancel()
         readSource = nil
-        unlink(socketPath)
+        if ownsSocketPath {
+            unlink(socketPath)
+            ownsSocketPath = false
+        }
+        if status != .stopped { setStatus(.stopped) }
     }
 
     // MARK: - Connection handling

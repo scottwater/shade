@@ -1,13 +1,15 @@
 # maquake Control API
 
-Unix domain socket server at `/tmp/maquake.sock`. Send JSON, receive JSON.
+Unix domain socket server at `/tmp/macuake.sock`. Send JSON, receive JSON.
+
+If another running macuake (such as an upstream build) already serves that path, this app leaves it alone and does not listen; Settings → API says the socket is in use by another macuake.
 
 ## Protocol
 
 Connect to the socket, send a single JSON object with an `"action"` field, read the response. Each response has `"ok": true/false`. On error: `"error": "message"`.
 
 ```bash
-echo '{"action":"state"}' | nc -U /tmp/maquake.sock
+echo '{"action":"state"}' | nc -U /tmp/macuake.sock
 ```
 
 ## Actions
@@ -183,7 +185,7 @@ Supported keys: `c` (Ctrl+C), `d` (Ctrl+D), `z` (Ctrl+Z), `a`, `e`, `k`, `l`, `u
 
 The same actions are available as MCP tools at `http://127.0.0.1:19876/mcp` (snake_case names such as `close_session`, `control_char`). The MCP server is off by default; enable it in Settings → API.
 
-Every HTTP request must carry `Authorization: Bearer <token>`. The token lives in `~/Library/Application Support/macuake/mcp-token`, a file only your user can read (mode `0600`). Settings → API can copy or rotate it.
+Every HTTP request must carry `Authorization: Bearer <token>`. The token lives in `~/Library/Application Support/<bundle id>/mcp-token` (`com.scottw.macuake` for this fork), a file only your user can read (mode `0600`). Settings → API can copy or rotate it, and shows whether the server is listening.
 
 | Status | Meaning |
 |--------|---------|

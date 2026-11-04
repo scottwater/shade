@@ -41,3 +41,14 @@ struct ForkIdentityTests {
         #expect(SparkleUpdater.isConfigured(["SUFeedURL": "https://example.com/appcast.xml"]))
     }
 }
+
+@Suite("Fork MCP token location")
+struct ForkTokenDirectoryTests {
+    @Test("The token folder is named after the bundle ID, not upstream's shared folder")
+    func tokenDirectoryUsesBundleIdentifier() {
+        let dir = MCPAuthToken.defaultDirectory(bundleIdentifier: MacuakeApp.forkBundleIdentifier)
+        #expect(dir.lastPathComponent == "com.scottw.macuake")
+        #expect(dir.deletingLastPathComponent().lastPathComponent == "Application Support")
+        #expect(MCPAuthToken.defaultDirectory.lastPathComponent != "macuake")
+    }
+}

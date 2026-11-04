@@ -183,6 +183,9 @@ struct SettingsView: View {
                             .pickerStyle(.menu)
                             Spacer()
                         }
+                        if let line = ServerStatusText.line(enabled: apiAccess != "disabled", status: serverStatus.controlSocket) {
+                            statusLine(line, failed: ServerStatusText.isFailure(serverStatus.controlSocket))
+                        }
                         HStack {
                             Picker("MCP server (HTTP, port \(String(MCPHTTPServer.defaultPort))):", selection: Binding(
                                 get: { mcpAccess == MCPAccess.enabledValue ? MCPAccess.enabledValue : MCPAccess.disabledValue },

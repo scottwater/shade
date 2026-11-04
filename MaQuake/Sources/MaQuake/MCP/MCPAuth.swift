@@ -17,16 +17,23 @@ enum MCPAccess {
 /// Bearer token that MCP clients must send on every HTTP request.
 ///
 /// The token is 32 bytes from the system CSPRNG, base64url-encoded, and stored in
-/// `~/Library/Application Support/macuake/mcp-token` with owner-only (0600)
-/// permissions inside an owner-only (0700) directory. Never log `current()`.
+/// `~/Library/Application Support/<bundle id>/mcp-token` (`com.scottw.macuake` for this
+/// fork) with owner-only (0600) permissions inside an owner-only (0700) directory.
+/// Never log `current()`.
 @MainActor
 final class MCPAuthToken {
     static let shared = MCPAuthToken(directory: MCPAuthToken.defaultDirectory)
 
+    /// Named after the bundle identifier rather than "macuake", so upstream's app (and its
+    /// Homebrew uninstall, which deletes `Application Support/macuake`) never touches it.
     nonisolated static var defaultDirectory: URL {
+        defaultDirectory(bundleIdentifier: Bundle.main.bundleIdentifier ?? MacuakeApp.forkBundleIdentifier)
+    }
+
+    nonisolated static func defaultDirectory(bundleIdentifier: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("macuake", isDirectory: true)
+        return base.appendingPathComponent(bundleIdentifier, isDirectory: true)
     }
 
     let directory: URL

@@ -512,3 +512,76 @@ struct ControlServerAccessControlTests {
         #expect(parsed?["ok"] as? Bool == true)
     }
 }
+
+/// Two macuake builds (this fork and upstream) share the socket path. The second one to start
+/// must leave the first one's live socket alone and say so.
+@MainActor
+@Suite(.serialized)
+struct ControlServerSocketOwnershipTests {
+
+    private func uniquePath() -> String {
+        "/tmp/macuake-test-\(generateShortID()).sock"
+    }
+
+    private func inode(_ path: String) -> ino_t? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info.st_ino : nil
+    }
+
+    @Test func liveSocket_isNotTakenOver() {
+        let path = uniquePath()
+        let wc = WindowController()
+        let first = ControlServer(windowController: wc, socketPath: path, statusBoard: ServerStatusBoard())
+        defer { first.stop() }
+        #expect(first.status == .listening(path))
+        let firstInode = inode(path)
+
+        let board = ServerStatusBoard()
+        let second = ControlServer(windowController: wc, socketPath: path, statusBoard: board)
+        guard case .failed(let reason) = second.status else {
+            Issue.record("expected the second server to fail, got \(second.status)")
+            return
+        }
+        #expect(reason.contains("in use by another running macuake"))
+        #expect(board.controlSocket == second.status)
+        #expect(inode(path) == firstInode)
+        #expect(ControlServer.isSocketLive(at: path))
+
+        // Tearing down the loser must not delete the winner's socket.
+        second.stop()
+        #expect(inode(path) == firstInode)
+        #expect(ControlServer.isSocketLive(at: path))
+    }
+
+    @Test func staleSocketFile_isReplaced() {
+        let path = uniquePath()
+        // Leave a socket file behind with nobody listening, like a crashed app would.
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        var addr = ControlServer.socketAddress(for: path)!
+        _ = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        close(fd)
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(!ControlServer.isSocketLive(at: path))
+
+        let server = ControlServer(windowController: WindowController(), socketPath: path, statusBoard: ServerStatusBoard())
+        #expect(server.status == .listening(path))
+        #expect(ControlServer.isSocketLive(at: path))
+        server.stop()
+        #expect(server.status == .stopped)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func tooLongPath_reportsFailure() {
+        let path = "/tmp/" + String(repeating: "x", count: 200) + ".sock"
+        let server = ControlServer(windowController: WindowController(), socketPath: path, statusBoard: ServerStatusBoard())
+        guard case .failed(let reason) = server.status else {
+            Issue.record("expected failure, got \(server.status)")
+            return
+        }
+        #expect(reason.contains("too long"))
+    }
+}
