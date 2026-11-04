@@ -102,6 +102,163 @@ struct TabManagerTests {
         #expect(manager.tabs[1].id == lastID)
     }
 
+    // MARK: - closeTab: active tab transitions
+
+    /// A manager holding `count` terminal tabs with the tab at `active` selected.
+    private func manager(tabs count: Int, active: Int) -> TabManager {
+        let manager = TabManager()
+        for _ in 1..<count { manager.addTab() }
+        manager.selectTab(at: active)
+        return manager
+    }
+
+    @Test func closeTab_beforeActive_keepsActiveTab() {
+        let manager = manager(tabs: 4, active: 2)
+        let activeID = manager.tabs[2].id
+        manager.closeTab(id: manager.tabs[0].id)
+        #expect(manager.activeTabIndex == 1)
+        #expect(manager.activeTab?.id == activeID)
+    }
+
+    @Test func closeTab_afterActive_keepsActiveTab() {
+        let manager = manager(tabs: 4, active: 1)
+        let activeID = manager.tabs[1].id
+        manager.closeTab(id: manager.tabs[3].id)
+        #expect(manager.activeTabIndex == 1)
+        #expect(manager.activeTab?.id == activeID)
+    }
+
+    @Test func closeTab_activeMiddle_selectsRightNeighbor() {
+        let manager = manager(tabs: 4, active: 1)
+        let rightID = manager.tabs[2].id
+        manager.closeTab(id: manager.tabs[1].id)
+        #expect(manager.activeTabIndex == 1)
+        #expect(manager.activeTab?.id == rightID)
+    }
+
+    @Test func closeTab_activeFirst_selectsRightNeighbor() {
+        let manager = manager(tabs: 3, active: 0)
+        let rightID = manager.tabs[1].id
+        manager.closeTab(id: manager.tabs[0].id)
+        #expect(manager.activeTabIndex == 0)
+        #expect(manager.activeTab?.id == rightID)
+    }
+
+    @Test func closeTab_activeLast_selectsLeftNeighbor() {
+        let manager = manager(tabs: 3, active: 2)
+        let leftID = manager.tabs[1].id
+        manager.closeTab(id: manager.tabs[2].id)
+        #expect(manager.activeTabIndex == 1)
+        #expect(manager.activeTab?.id == leftID)
+    }
+
+    @Test func closeTab_onlyTab_selectsReplacementTerminal() {
+        let manager = TabManager()
+        manager.closeTab(id: manager.tabs[0].id)
+        #expect(manager.tabs.count == 1)
+        #expect(manager.activeTabIndex == 0)
+        #expect(manager.activeTab?.kind == .terminal)
+    }
+
+    @Test func closeTab_activeSettingsTab_selectsLeftTerminal() {
+        let manager = manager(tabs: 2, active: 0)
+        manager.openSettings()
+        #expect(manager.activeTab?.kind == .settings)
+        let leftID = manager.tabs[1].id
+        manager.openSettings() // toggles the active settings tab closed
+        #expect(!manager.tabs.contains { $0.kind == .settings })
+        #expect(manager.activeTab?.id == leftID)
+    }
+
+    @Test func closeTab_beforeActiveHelpTab_keepsHelpActive() {
+        let manager = manager(tabs: 2, active: 0)
+        manager.openHelp()
+        let helpID = manager.activeTab?.id
+        manager.closeTab(id: manager.tabs[0].id)
+        #expect(manager.activeTabIndex == 1)
+        #expect(manager.activeTab?.id == helpID)
+    }
+
+    @Test func closeTab_activeTabBeforeHelpTab_selectsHelpTab() {
+        let manager = manager(tabs: 2, active: 0)
+        manager.openHelp()
+        manager.selectTab(at: 1)
+        let helpID = manager.tabs[2].id
+        manager.closeTab(id: manager.tabs[1].id)
+        #expect(manager.activeTab?.id == helpID)
+    }
+
+    // MARK: - closeTab: keyboard focus
+
+    /// Hosts each tab's focused terminal in one window, as PanelContentView keeps every tab mounted.
+    private func hostTerminals(of manager: TabManager) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        for tab in manager.tabs {
+            if let view = tab.paneManager?.focusedBackend?.focusableView {
+                contentView.addSubview(view)
+            }
+        }
+        window.contentView = contentView
+        return window
+    }
+
+    /// Waits until work already queued on the main queue (the deferred focus) has run.
+    /// A nested run loop can't do this: the test itself is running as a main-queue job.
+    private func settleMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test func closeTab_activeTab_focusesNewActiveTerminal() async throws {
+        let manager = manager(tabs: 3, active: 1)
+        let window = hostTerminals(of: manager)
+        let closing = try #require(manager.tabs[1].paneManager?.focusedBackend?.focusableView)
+        let next = try #require(manager.tabs[2].paneManager?.focusedBackend?.focusableView)
+        await settleMainQueue()
+        #expect(window.makeFirstResponder(closing))
+
+        manager.closeTab(id: manager.tabs[1].id)
+        closing.removeFromSuperview() // SwiftUI unmounts the closed tab
+        await settleMainQueue()
+
+        #expect(window.firstResponder === next)
+    }
+
+    @Test func closeTab_activeTabInSplitTab_focusesFocusedPaneOfNewActiveTab() async throws {
+        let manager = manager(tabs: 2, active: 0)
+        let splitPM = try #require(manager.tabs[1].paneManager)
+        #expect(splitPM.splitFocusedPane(axis: .horizontal))
+        let window = hostTerminals(of: manager)
+        let closing = try #require(manager.tabs[0].paneManager?.focusedBackend?.focusableView)
+        let focusedPane = try #require(splitPM.focusedBackend?.focusableView)
+        await settleMainQueue()
+        #expect(window.makeFirstResponder(closing))
+
+        manager.closeTab(id: manager.tabs[0].id)
+        closing.removeFromSuperview()
+        await settleMainQueue()
+
+        #expect(window.firstResponder === focusedPane)
+    }
+
+    @Test func closeTab_inactiveTab_leavesFocusOnActiveTerminal() async throws {
+        let manager = manager(tabs: 3, active: 0)
+        let window = hostTerminals(of: manager)
+        let active = try #require(manager.tabs[0].paneManager?.focusedBackend?.focusableView)
+        let closing = try #require(manager.tabs[2].paneManager?.focusedBackend?.focusableView)
+        await settleMainQueue()
+        #expect(window.makeFirstResponder(active))
+
+        manager.closeTab(id: manager.tabs[2].id)
+        closing.removeFromSuperview()
+        await settleMainQueue()
+
+        #expect(window.firstResponder === active)
+    }
+
     // MARK: - selectTab
 
     @Test func selectTab_validIndex_changesActiveTab() {

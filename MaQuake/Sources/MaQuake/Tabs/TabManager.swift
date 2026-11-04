@@ -120,12 +120,20 @@ final class TabManager: ObservableObject {
             pm.rootPane.terminateAll()
         }
 
+        let closedActiveTab = index == activeTabIndex
         tabs.remove(at: index)
 
         if tabs.isEmpty {
-            addTab()
-        } else if activeTabIndex >= tabs.count {
-            activeTabIndex = tabs.count - 1
+            addTab() // selects and focuses the replacement tab
+        } else if closedActiveTab {
+            // Like Safari and Finder: select the tab that slid into the closed slot (its
+            // right neighbor), or the new last tab when the closed tab was rightmost.
+            activeTabIndex = min(index, tabs.count - 1)
+            // The closed terminal held first responder; hand it to the new active terminal.
+            focusTerminalInActiveTab()
+        } else if index < activeTabIndex {
+            // Keep the same tab active after it shifts left.
+            activeTabIndex -= 1
         }
     }
 
