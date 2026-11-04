@@ -139,6 +139,8 @@ final class WindowController: ObservableObject {
             guard let self else { return }
             Task { @MainActor in
                 guard Date().timeIntervalSince(self.showTimestamp) > 0.3 else { return }
+                // A sheet (such as a clipboard prompt) takes key from the panel; keep it open.
+                guard self.panel.attachedSheet == nil else { return }
                 if self.state == .visible && !self.isPinned {
                     self.hide()
                 }
