@@ -51,7 +51,7 @@ struct TabBarView: View {
                                 ))
                             }
                         }
-                        .padding(.leading, 4)
+                        .padding(.leading, 8)
                         .background(GeometryReader { innerGeo in
                             Color.clear.onChange(of: tabManager.tabs.count) {
                                 tabsOverflow = innerGeo.size.width > outerGeo.size.width
