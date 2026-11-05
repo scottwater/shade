@@ -26,7 +26,7 @@ Environment:
   GHOSTTYKIT_REPO       GitHub repo to download from (default: menemy/macuake).
   GHOSTTY_ALLOW_UNPINNED=1
                         Accept a vendor/ghostty checkout at a commit other than the
-                        one this macuake commit pins. The digest is still required.
+                        one this Shade commit pins. The digest is still required.
 EOF
 }
 

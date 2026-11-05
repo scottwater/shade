@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Macuake",
+    name: "Shade",
     platforms: [
         .macOS(.v14)
     ],
@@ -16,13 +16,13 @@ let package = Package(
             path: "vendor/ghostty/macos/GhosttyKit.xcframework"
         ),
         .executableTarget(
-            name: "Macuake",
+            name: "Shade",
             dependencies: [
                 "KeyboardShortcuts",
                 "GhosttyKit",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
-            path: "MaQuake/Sources/MaQuake",
+            path: "Shade/Sources/Shade",
             resources: [
                 .process("../../Resources"),
             ],
@@ -34,9 +34,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "MacuakeTests",
-            dependencies: ["Macuake"],
-            path: "MaQuake/Tests/MaQuakeTests"
+            name: "ShadeTests",
+            dependencies: ["Shade"],
+            path: "Shade/Tests/ShadeTests"
         ),
     ]
 )

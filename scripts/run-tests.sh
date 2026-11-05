@@ -48,7 +48,7 @@ SUITES=(
     PinnedWindowVisibilityTests
     TabManagerTerminalIntegrationTests
     WindowControllerTabManagerIntegrationTests
-    MaquakeE2ETests
+    ShadeE2ETests
 )
 
 PASSED=0

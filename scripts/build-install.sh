@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build Macuake as a signed .app bundle, and optionally install it.
+# Build Shade as a signed .app bundle, and optionally install it.
 #
 # Usage: ./scripts/build-install.sh [--arch arm64|x86_64 | --universal] [--install]
 #
-#   (no flags)     Build build/Macuake.app for this Mac's architecture. Nothing
+#   (no flags)     Build build/Shade.app for this Mac's architecture. Nothing
 #                  outside the repository is touched.
 #   --arch ARCH    Build for ARCH (arm64 or x86_64) instead of the native one.
 #   --universal    Build for arm64 and x86_64.
-#   --install      Build build/Macuake_dev.app, quit a running Macuake_dev, and
-#                  replace /Applications/Macuake_dev.app with it. The _dev name
-#                  keeps it apart from a Homebrew-installed Macuake.app.
+#   --install      Build build/Shade_dev.app, quit a running Shade_dev, and
+#                  replace /Applications/Shade_dev.app with it. The _dev name
+#                  keeps it apart from any other Shade.app you have installed.
 #
 # Signing: ad-hoc by default, which runs on this Mac only. To sign with a
 # Developer ID and the hardened runtime, set SIGNING_IDENTITY to a name or SHA-1
@@ -24,8 +24,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-RESOURCES_SRC="$PROJECT_ROOT/MaQuake/Resources"
-ENTITLEMENTS="$RESOURCES_SRC/MaQuake.entitlements"
+RESOURCES_SRC="$PROJECT_ROOT/Shade/Resources"
+ENTITLEMENTS="$RESOURCES_SRC/Shade.entitlements"
 GHOSTTYKIT="$PROJECT_ROOT/vendor/ghostty/macos/GhosttyKit.xcframework"
 PRODUCTS_DIR="$PROJECT_ROOT/.build/apple/Products/Release"
 SPARKLE_SRC="$PROJECT_ROOT/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
@@ -85,9 +85,9 @@ if [ ${#ARCHS[@]} -eq 0 ]; then
 fi
 
 if [ "$INSTALL" -eq 1 ]; then
-    APP_NAME="Macuake_dev"
+    APP_NAME="Shade_dev"
 else
-    APP_NAME="Macuake"
+    APP_NAME="Shade"
 fi
 APP_BUNDLE="$PROJECT_ROOT/build/$APP_NAME.app"
 INSTALL_PATH="/Applications/$APP_NAME.app"
@@ -154,7 +154,7 @@ done
 echo "==> Building release (${ARCHS[*]})..."
 swift build --build-system xcode -c release "${ARCH_FLAGS[@]}"
 
-BUILT_BINARY="$PRODUCTS_DIR/Macuake"
+BUILT_BINARY="$PRODUCTS_DIR/Shade"
 [ -f "$BUILT_BINARY" ] || die "build succeeded but $BUILT_BINARY is missing"
 for arch in "${ARCHS[@]}"; do
     lipo "$BUILT_BINARY" -verify_arch "$arch" || die "built binary has no $arch slice"
@@ -180,7 +180,7 @@ set_plist() { # key type value
 set_plist CFBundleExecutable string "$APP_NAME"
 set_plist CFBundlePackageType string APPL
 
-cp "$RESOURCES_SRC/maquake.icns" "$APP_BUNDLE/Contents/Resources/"
+cp "$RESOURCES_SRC/shade.icns" "$APP_BUNDLE/Contents/Resources/"
 
 for bundle in "$PRODUCTS_DIR"/*.bundle; do
     [ -d "$bundle" ] || continue
@@ -263,7 +263,7 @@ fi
 
 # Quit the installed copy the normal way so it can ask about running work.
 # It is addressed by path, so the quit reaches this _dev copy and never another
-# Macuake.app (the fork's own build or upstream's) that may also be running.
+# Shade.app (or upstream's Macuake.app) that may also be running.
 # Never force-kill: if it is still running (the quit was cancelled, or this
 # terminal isn't allowed to send it Apple Events), stop and let the user decide.
 if pgrep -x "$APP_NAME" >/dev/null; then

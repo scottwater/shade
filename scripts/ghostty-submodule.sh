@@ -23,7 +23,7 @@ ghostty_submodule_sha() {
     read -r mode type expected _ <<<"$entry"
     if [ "${mode:-}" != "160000" ] || [ "${type:-}" != "commit" ] || [ -z "${expected:-}" ]; then
         echo "Error: can't find the pinned $GHOSTTY_SUBMODULE_PATH commit in $root." >&2
-        echo "This needs a git clone of macuake (not a source archive) with the submodule recorded at HEAD." >&2
+        echo "This needs a git clone of Shade (not a source archive) with the submodule recorded at HEAD." >&2
         return 1
     fi
 
@@ -51,7 +51,7 @@ ghostty_submodule_sha() {
             echo "Warning: $GHOSTTY_SUBMODULE_PATH is at ${actual:0:12}, not the pinned ${expected:0:12} (GHOSTTY_ALLOW_UNPINNED=1)." >&2
         else
             echo "Error: $GHOSTTY_SUBMODULE_PATH is at $actual," >&2
-            echo "but this macuake commit pins $expected." >&2
+            echo "but this Shade commit pins $expected." >&2
             echo "Run: $GHOSTTY_SUBMODULE_INIT_CMD" >&2
             echo "(If you are bumping Ghostty on purpose, commit the new submodule pointer first.)" >&2
             return 1
