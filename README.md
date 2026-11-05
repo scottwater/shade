@@ -14,8 +14,6 @@ One hotkey. Instant terminal. `Option+Space` slides it down from the top of any 
 - **Hotkey toggle** — `Option+Space` (customizable) from any app. No Dock icon.
 - **Tabs & split panes** — multiple sessions with horizontal/vertical splits.
 - **Ghostty themes** — use any Ghostty config for fonts, colors, opacity, keybindings.
-- **MCP server** — built-in HTTP server (port 19876) with 17 tools. Control from Claude Code, Cursor, or any MCP client.
-- **Socket API** — Unix socket at `/tmp/macuake.sock` for scripting.
 - **Auto-updates** — Sparkle integration with EdDSA-signed releases. Off in this fork; see [Fork identity and updates](#fork-identity-and-updates).
 - **Multi-display** — follows cursor across screens, notch-aware.
 
@@ -58,20 +56,16 @@ Before you commit the printed line, check it against a source you trust, such as
 
 `build-install.sh` changes nothing outside the repo unless you pass `--install`, which installs the app as `/Applications/Macuake_dev.app`. Use `--universal` or `--arch x86_64` to choose architectures. Without a Developer ID identity it signs ad-hoc. Run `./scripts/build-install.sh --help` for details.
 
-For a quick debug build without an app bundle, the pinned MCP swift-sdk needs Swift 5 language mode:
-
-```bash
-swift build -Xswiftc -swift-version -Xswiftc 5
-```
+For a quick debug build without an app bundle, run `swift build`.
 
 ### Fork identity and updates
 
 This is a personal fork of [menemy/macuake](https://github.com/menemy/macuake). It uses its own bundle identifier, `com.scottw.macuake`, so it doesn't share an identity with upstream builds (`com.maquake.app`, from upstream's DMG or Homebrew cask). The fork's release workflow publishes no Homebrew cask.
 
-- **Settings start fresh.** The fork keeps its preferences in `~/Library/Preferences/com.scottw.macuake.plist`. Nothing is copied from an upstream install, on purpose: upstream preferences can hold API and MCP permissions you granted to that app, and the fork shouldn't inherit them silently. A fresh fork starts with the MCP server disabled and socket API access unset. Set your hotkey, appearance and access choices again in Settings. To reset the fork's preferences, quit it and run `defaults delete com.scottw.macuake`.
+- **Settings start fresh.** The fork keeps its preferences in `~/Library/Preferences/com.scottw.macuake.plist`. Nothing is copied from an upstream install, on purpose: upstream preferences can hold permissions you granted to that app, and the fork shouldn't inherit them silently. Set your hotkey and appearance choices again in Settings. To reset the fork's preferences, quit it and run `defaults delete com.scottw.macuake`.
 - **No automatic updates.** `MaQuake/Resources/Info.plist` has no `SUFeedURL` or `SUPublicEDKey`, so Sparkle never starts and the fork never offers or installs upstream releases. The Check for Updates menu item and the Updates settings are hidden. Update by pulling and rebuilding.
 - **Adding a fork-controlled feed later.** Generate a key pair with Sparkle's `generate_keys`, publish an appcast signed with the private key, then add `SUFeedURL` (the appcast URL) and `SUPublicEDKey` (the public key) to `Info.plist`. The updater and its UI turn on when `SUFeedURL` is present. Never point it at upstream's feed or reuse upstream's key.
-- **Running alongside upstream.** The two apps don't stop each other launching, and the fork keeps its MCP token in its own folder, `~/Library/Application Support/com.scottw.macuake/`, so upstream's token and its Homebrew uninstall never touch it. Two things are still shared on purpose, so existing scripts and MCP clients keep working: the socket path `/tmp/macuake.sock` and MCP port 19876. Whichever app starts first keeps each of them. The other app no longer takes the socket over; Settings → API shows that the socket is in use by another macuake, or that the MCP server is enabled but not listening. To use the socket API or MCP with this fork, quit upstream first and relaunch the fork.
+- **Running alongside upstream.** The two apps don't stop each other launching, and the fork claims no shared socket or port, so it never competes with upstream for one.
 
 ## Usage
 
@@ -90,68 +84,12 @@ Launch macuake — it lives in the menu bar (no Dock icon). Press `Option+Space`
 
 ### Ghostty config
 
-macuake uses your Ghostty config (`~/.config/ghostty/config`). Open it from Settings or:
-
-```bash
-echo '{"action":"state"}' | nc -U /tmp/macuake.sock
-```
-
-## MCP Server
-
-The MCP server is **off by default**. An MCP client with access can read terminal output and run commands as you, so turn it on only if you need it.
-
-1. Open Settings → API and set **MCP server** to **Enabled**. The server starts right away and listens only on this Mac's loopback addresses (`127.0.0.1` and `::1`, port 19876).
-2. macuake creates a random access token in `~/Library/Application Support/com.scottw.macuake/mcp-token` (the folder is named after the app's bundle identifier). Only your user account can read the file (mode `0600`). Use **Copy Token** in Settings, or read the file. Settings → API shows whether the server is listening and, if not, why.
-3. Clients must send the token on every request as `Authorization: Bearer <token>`. Requests without it get `401 Unauthorized`.
-
-Add to Claude Code:
-
-```bash
-claude mcp add --transport http macuake http://127.0.0.1:19876/mcp \
-  --header "Authorization: Bearer $(cat ~/Library/Application\ Support/com.scottw.macuake/mcp-token)"
-```
-
-**Rotate Token** in Settings replaces the token right away, and clients using the old one are rejected from their next request. Setting MCP server to **Disabled** stops the listener at once. If you are upgrading, an older "Ask on first request" setting now counts as disabled, and clients you had already set up need the token added. Earlier fork builds kept the token in `~/Library/Application Support/macuake/mcp-token`, which upstream shares; the fork now creates a new token in its own folder, so copy it into your clients again.
-
-17 tools available: `state`, `list`, `toggle`, `show`, `hide`, `pin`, `unpin`, `new_tab`, `focus`, `close_session`, `execute`, `read`, `paste`, `control_char`, `clear`, `split`, `set_appearance`.
-
-### Pane support
-
-```bash
-# List tabs with pane tree
-claude> list(include_panes=true)
-
-# Focus a specific pane
-claude> focus(pane_id="...")
-
-# Navigate panes
-claude> focus(direction="next")
-
-# Close a pane (not the whole tab)
-claude> close_session(pane_id="...")
-```
-
-## Socket API
-
-See [API.md](API.md) for the full reference.
-
-```bash
-# Execute a command
-echo '{"action":"execute","command":"ls -la"}' | nc -U /tmp/macuake.sock
-
-# Read terminal output
-echo '{"action":"read","lines":50}' | nc -U /tmp/macuake.sock
-
-# Split pane
-echo '{"action":"split","direction":"h"}' | nc -U /tmp/macuake.sock
-```
+macuake uses your Ghostty config (`~/.config/ghostty/config`). Open or reload it from Settings → Terminal Appearance.
 
 ## Architecture
 
 ```
 MaQuake/Sources/MaQuake/
-├── API/              # ControlServer (socket API)
-├── MCP/              # MCPHTTPServer (MCP over HTTP)
 ├── Panes/            # PaneManager, PaneNode tree
 ├── Settings/         # SettingsView, HelpView
 ├── Tabs/             # TabManager, TabBarView

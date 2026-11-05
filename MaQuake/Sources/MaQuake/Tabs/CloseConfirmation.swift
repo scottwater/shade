@@ -52,7 +52,7 @@ struct CloseConfirmationRequest: Equatable {
 
 /// Close requests from the user interface. They check every affected pane first and ask
 /// through `closeConfirmer` before ending running work; idle panes close straight away.
-/// Processes that exit on their own and API calls do not come through here.
+/// Processes that exit on their own do not come through here.
 extension TabManager {
     /// Busy sessions in the tab with this ID (none for settings and help tabs).
     func busySessionIDs(inTab id: String) -> [String] {

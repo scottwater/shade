@@ -21,7 +21,6 @@ SUITES=(
     TabKindTests
     BackendTypeTests
     GhosttyAppTests
-    ControlServerAccessTests
     TerminalThemeExtendedTests
     MouseDownNSViewTests
     MouseDownNSViewExtendedTests

@@ -35,9 +35,8 @@ protocol TerminalBackend: AnyObject {
     func findNext()
     func findPrevious()
 
-    // I/O (used by ControlServer API)
+    // I/O
     func send(text: String)
-    func readBuffer(lineCount: Int) -> TerminalBufferSnapshot
 
     // Split
     func createSplitBackend() -> TerminalBackend?
@@ -76,14 +75,6 @@ extension TerminalBackendDelegate {
 
 extension TerminalBackend {
     var focusableView: NSView { view }
-}
-
-// MARK: - Buffer snapshot
-
-struct TerminalBufferSnapshot {
-    let lines: [String]
-    let rows: Int
-    let cols: Int
 }
 
 // MARK: - Backend type

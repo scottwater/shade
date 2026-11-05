@@ -108,22 +108,6 @@ struct HelpView: View {
 
                 Divider()
 
-                // MARK: - API & MCP
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("API & MCP")
-                        .font(.headline)
-
-                    Text("Socket API and MCP server for AI tools. Disabled by default — enable in Settings → API.")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-
-                    Link("Setup guide →", destination: URL(string: "https://macuake.com#faq")!)
-                        .font(.system(size: 12))
-                }
-
-                Divider()
-
                 // MARK: - Troubleshooting
 
                 DisclosureGroup("Troubleshooting") {

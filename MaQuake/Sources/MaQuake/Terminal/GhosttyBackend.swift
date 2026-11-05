@@ -269,45 +269,6 @@ final class GhosttyBackend: NSObject, TerminalBackend {
         }
     }
 
-    func readBuffer(lineCount: Int) -> TerminalBufferSnapshot {
-        guard let surface else { return TerminalBufferSnapshot(lines: [], rows: 0, cols: 0) }
-
-        let size = ghostty_surface_size(surface)
-        let rows = Int(size.rows)
-        let cols = Int(size.columns)
-        guard rows > 0, cols > 0 else {
-            return TerminalBufferSnapshot(lines: [], rows: 0, cols: 0)
-        }
-
-        // Read viewport text via ghostty_surface_read_text
-        let startRow = UInt32(max(0, rows - lineCount))
-        var selection = ghostty_selection_s()
-        selection.top_left = ghostty_point_s(
-            tag: GHOSTTY_POINT_VIEWPORT,
-            coord: GHOSTTY_POINT_COORD_TOP_LEFT,
-            x: 0,
-            y: startRow
-        )
-        selection.bottom_right = ghostty_point_s(
-            tag: GHOSTTY_POINT_VIEWPORT,
-            coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
-            x: UInt32(cols - 1),
-            y: UInt32(rows - 1)
-        )
-        selection.rectangle = false
-
-        var text = ghostty_text_s()
-        if ghostty_surface_read_text(surface, selection, &text),
-           let ptr = text.text, text.text_len > 0 {
-            let content = String(cString: ptr)
-            ghostty_surface_free_text(surface, &text)
-            let lines = content.components(separatedBy: "\n")
-            return TerminalBufferSnapshot(lines: lines, rows: rows, cols: cols)
-        }
-
-        return TerminalBufferSnapshot(lines: [], rows: rows, cols: cols)
-    }
-
     // MARK: - Clipboard (called from GhosttyApp's runtime callbacks)
 
     /// The clipboard request waiting on the user, if any.

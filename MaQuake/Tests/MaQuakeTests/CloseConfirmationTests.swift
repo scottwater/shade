@@ -20,7 +20,6 @@ final class BusyStubBackend: TerminalBackend {
     func findNext() {}
     func findPrevious() {}
     func send(text: String) {}
-    func readBuffer(lineCount: Int) -> TerminalBufferSnapshot { TerminalBufferSnapshot(lines: [], rows: 0, cols: 0) }
 }
 
 /// Swaps the backend of one leaf, keeping the tree's shape and IDs.

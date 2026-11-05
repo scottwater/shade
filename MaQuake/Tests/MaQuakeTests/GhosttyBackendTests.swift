@@ -154,14 +154,6 @@ struct GhosttyBackendIOTests {
         let backend = GhosttyBackend()
         backend.sendKeyPress(keyCode: 8, text: "\u{03}", mods: GHOSTTY_MODS_CTRL)
     }
-
-    @Test func readBuffer_nilSurface_returnsEmptySnapshot() {
-        let backend = GhosttyBackend()
-        let snapshot = backend.readBuffer(lineCount: 20)
-        #expect(snapshot.lines.isEmpty)
-        #expect(snapshot.rows == 0)
-        #expect(snapshot.cols == 0)
-    }
 }
 
 @MainActor

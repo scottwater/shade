@@ -878,36 +878,6 @@ struct TabKindTests {
     }
 }
 
-// MARK: - ControlServer Access State Tests
-
-@MainActor
-@Suite(.serialized)
-struct ControlServerAccessTests {
-
-    @Test func accessState_canBeEnabled() {
-        let oldState = ControlServer.accessState
-        ControlServer.accessState = "enabled"
-        #expect(ControlServer.accessState == "enabled")
-        ControlServer.accessState = oldState
-    }
-
-    @Test func accessState_canBeDisabled() {
-        let oldState = ControlServer.accessState
-        ControlServer.accessState = "disabled"
-        #expect(ControlServer.accessState == "disabled")
-        ControlServer.accessState = oldState
-    }
-
-    @Test func accessState_persistsAcrossReads() {
-        let oldState = ControlServer.accessState
-        ControlServer.accessState = "test-value"
-        let read1 = ControlServer.accessState
-        let read2 = ControlServer.accessState
-        #expect(read1 == read2)
-        ControlServer.accessState = oldState
-    }
-}
-
 // MARK: - GhosttyApp Config Tests
 
 #if canImport(GhosttyKit)

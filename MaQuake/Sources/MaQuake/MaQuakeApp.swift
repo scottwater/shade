@@ -51,10 +51,6 @@ struct MacuakeApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let windowController = WindowController()
     private var statusItem: NSStatusItem!
-    private var controlServer: ControlServer?
-    private var mcpHTTPServer: MCPHTTPServer?
-    private var mcpStartFailed = false
-    private var mcpDefaultsObserver: Any?
     private var debugWindow: DebugTerminalWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -82,38 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         setupStatusItem()
         setupHotkey()
-        let cs = ControlServer(windowController: windowController)
-        controlServer = cs
-        syncMCPServer()
-        mcpDefaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncMCPServer() }
-        }
         _ = SparkleUpdater.shared // Starts update checks, only when Info.plist names a feed
-    }
-
-    /// Starts the MCP server when the user has opted in and stops it as soon as they opt out.
-    /// A start that fails leaves no server and a failed status in Settings. It is not retried
-    /// on every defaults change (this runs on all of them); switching MCP off and on retries.
-    private func syncMCPServer() {
-        let enabled = MCPAccess.isEnabled()
-        if enabled, mcpHTTPServer == nil, !mcpStartFailed, let cs = controlServer {
-            let mcp = MCPHTTPServer(controlServer: cs)
-            do {
-                try mcp.start()
-                mcpHTTPServer = mcp
-            } catch {
-                mcpStartFailed = true // the server logged the error and published the status
-            }
-        } else if !enabled {
-            mcpStartFailed = false
-            mcpHTTPServer?.stop()
-            mcpHTTPServer = nil
-            ServerStatusBoard.shared.mcp = .stopped
-        }
     }
 
     private func setupStatusItem() {

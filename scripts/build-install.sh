@@ -151,14 +151,8 @@ for arch in "${ARCHS[@]}"; do
     ARCH_FLAGS+=(--arch "$arch")
 done
 
-# The pinned MCP swift-sdk does not compile in the Swift 6 language mode that
-# newer toolchains apply to it. Macuake itself is already Swift 5 mode
-# (tools-version 5.10), so forcing 5 for every target is safe on older
-# toolchains and required on newer ones.
-SWIFT_MODE_FLAGS=(-Xswiftc -swift-version -Xswiftc 5)
-
 echo "==> Building release (${ARCHS[*]})..."
-swift build --build-system xcode -c release "${ARCH_FLAGS[@]}" "${SWIFT_MODE_FLAGS[@]}"
+swift build --build-system xcode -c release "${ARCH_FLAGS[@]}"
 
 BUILT_BINARY="$PRODUCTS_DIR/Macuake"
 [ -f "$BUILT_BINARY" ] || die "build succeeded but $BUILT_BINARY is missing"

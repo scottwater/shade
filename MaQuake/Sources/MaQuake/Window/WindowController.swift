@@ -438,7 +438,7 @@ final class WindowController: ObservableObject {
         // A sheet would stay attached to the slid-away panel where nobody can answer it,
         // and a pending quit would wait on it, so hiding answers every prompt: a close
         // prompt as cancelled and clipboard prompts as denied. Focus loss never gets here
-        // while a sheet is attached; only an explicit hide (hotkey, API, MCP) does.
+        // while a sheet is attached; only an explicit hide (hotkey, menu) does.
         cancelCloseConfirmation()
         tabManager.denyPendingClipboardRequests()
         panel.isPresented = false

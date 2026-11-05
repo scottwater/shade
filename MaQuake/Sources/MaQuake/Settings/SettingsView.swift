@@ -11,10 +11,6 @@ extension KeyboardShortcuts.Name {
 struct SettingsView: View {
     @ObservedObject var windowController: WindowController
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @AppStorage("apiAccess") private var apiAccess: String = "ask"
-    @AppStorage(MCPAccess.defaultsKey) private var mcpAccess: String = MCPAccess.disabledValue
-    @State private var mcpTokenMessage: String?
-    @ObservedObject private var serverStatus = ServerStatusBoard.shared
     @AppStorage("confirmOnQuit") private var confirmOnQuit: Bool = false
     @AppStorage("restoreTabsOnLaunch") private var restoreTabsOnLaunch: Bool = true
     @AppStorage("disableAnimation") private var disableAnimation: Bool = false
@@ -170,61 +166,6 @@ struct SettingsView: View {
                         isCustomShell = true
                         customShellPath = current
                     }
-                }
-
-                GroupBox("API") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Picker("Socket API (/tmp/macuake.sock):", selection: $apiAccess) {
-                                Text("Enabled").tag("enabled")
-                                Text("Ask on first request").tag("ask")
-                                Text("Disabled").tag("disabled")
-                            }
-                            .pickerStyle(.menu)
-                            Spacer()
-                        }
-                        if let line = ServerStatusText.line(enabled: apiAccess != "disabled", status: serverStatus.controlSocket) {
-                            statusLine(line, failed: ServerStatusText.isFailure(serverStatus.controlSocket))
-                        }
-                        HStack {
-                            Picker("MCP server (HTTP, port \(String(MCPHTTPServer.defaultPort))):", selection: Binding(
-                                get: { mcpAccess == MCPAccess.enabledValue ? MCPAccess.enabledValue : MCPAccess.disabledValue },
-                                set: { mcpAccess = $0 }
-                            )) {
-                                Text("Enabled").tag(MCPAccess.enabledValue)
-                                Text("Disabled").tag(MCPAccess.disabledValue)
-                            }
-                            .pickerStyle(.menu)
-                            Spacer()
-                        }
-                        if let line = ServerStatusText.line(enabled: mcpAccess == MCPAccess.enabledValue, status: serverStatus.mcp) {
-                            statusLine(line, failed: ServerStatusText.isFailure(serverStatus.mcp))
-                        }
-                        Text("MCP clients with the token can read terminal output and run commands as you. The server listens on this Mac's loopback address only and stops as soon as you disable it.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if mcpAccess == MCPAccess.enabledValue {
-                            Text("Clients send Authorization: Bearer <token>. Token file: \(MCPAuthToken.shared.fileURL.path)")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 12) {
-                                Button("Copy Token") { copyMCPToken() }
-                                    .buttonStyle(.bordered)
-                                Button("Rotate Token") { rotateMCPToken() }
-                                    .buttonStyle(.bordered)
-                                Spacer()
-                            }
-                            if let mcpTokenMessage {
-                                Text(mcpTokenMessage)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                    .padding(8)
                 }
 
                 GroupBox("Terminal Appearance") {
@@ -410,41 +351,6 @@ struct SettingsView: View {
             shellTestResult = .ok
             shellPath = path
         }
-    }
-
-    private func copyMCPToken() {
-        do {
-            let token = try MCPAuthToken.shared.current()
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(token, forType: .string)
-            mcpTokenMessage = "Token copied to the clipboard."
-        } catch {
-            mcpTokenMessage = "Could not read the token: \(error)"
-        }
-    }
-
-    private func rotateMCPToken() {
-        do {
-            try MCPAuthToken.shared.rotate()
-            mcpTokenMessage = "Token rotated. Clients using the old token are rejected; update them with the new one."
-        } catch {
-            mcpTokenMessage = "Could not rotate the token: \(error)"
-        }
-    }
-
-    /// A server's status under its picker; failures are marked so they are not missed.
-    private func statusLine(_ text: String, failed: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if failed {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-            }
-            Text(text)
-                .foregroundColor(failed ? .orange : .secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(.caption)
     }
 
     private func screenID(for screen: NSScreen) -> Int {
