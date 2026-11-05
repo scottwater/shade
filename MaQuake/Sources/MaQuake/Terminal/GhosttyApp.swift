@@ -70,6 +70,7 @@ final class GhosttyApp: @unchecked Sendable {
             os_log(.error, log: log, "ghostty_config_new returned nil")
             return
         }
+        loadMacuakeDefaults(into: primaryConfig)
         ghostty_config_load_default_files(primaryConfig)
         ghostty_config_finalize(primaryConfig)
 
@@ -265,12 +266,36 @@ final class GhosttyApp: @unchecked Sendable {
         }
     }
 
+    /// Settings macuake layers under the user's Ghostty config. Ghostty's own 2pt padding
+    /// puts text against the panel's edges and rounded corners. The user's config loads
+    /// afterwards, so any of these keys set there wins.
+    static let configDefaults = """
+        window-padding-x = 10
+        window-padding-y = 6
+        window-padding-balance = true
+
+        """
+
+    /// Ghostty only loads config from files, so write the defaults to a temp file first.
+    private func loadMacuakeDefaults(into config: ghostty_config_t) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macuake-ghostty-defaults.conf")
+        do {
+            try Self.configDefaults.write(to: url, atomically: true, encoding: .utf8)
+            ghostty_config_load_file(config, url.path)
+        } catch {
+            os_log(.error, log: log, "Could not write macuake Ghostty defaults: %{public}s",
+                   error.localizedDescription)
+        }
+    }
+
     func reloadConfig() {
         guard let app, let oldConfig = config else { return }
         guard let newConfig = ghostty_config_new() else {
             os_log(.error, log: log, "reloadConfig: ghostty_config_new failed")
             return
         }
+        loadMacuakeDefaults(into: newConfig)
         ghostty_config_load_default_files(newConfig)
         ghostty_config_finalize(newConfig)
 
