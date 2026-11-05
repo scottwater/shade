@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════
-   macuake landing — main app
+   shade landing — main app
    State, scroll demo, tabs, pane management, xterm.js
    ═══════════════════════════════════════════════ */
 
@@ -77,14 +77,15 @@ window.addEventListener('DOMContentLoaded', () => {
     requestAnimationFrame(() => { rightPane.classList.add('visible'); });
   }
 
+  const SERVER_LINES =
+    '<div class="qt-line" style="opacity:1;height:auto"><span class="qt-prompt">~</span> <span class="qt-cmd">python3 -m http.server 8080</span></div>' +
+    '<div class="qt-line qt-ok" style="opacity:1;height:auto">Serving HTTP on :: port 8080 (http://[::]:8080/) ...</div>' +
+    '<div class="qt-line qt-out" style="opacity:1;height:auto">127.0.0.1 - [05/Nov/2026] "GET / HTTP/1.1" 200 -</div>';
+
   function fillDemoSplit() {
     const right = document.getElementById('qt-demo-right');
     if (!right) return;
-    right.innerHTML =
-      '<div class="qt-line" style="opacity:1;height:auto"><span class="qt-prompt">~</span> python3 -m http.server 8080</div>' +
-      '<div class="qt-line" style="opacity:1;height:auto;color:#30d158">Serving HTTP on :: port 8080 (http://[::]:8080/) ...</div>' +
-      '<div class="qt-line" style="opacity:1;height:auto;color:#8e8e93">127.0.0.1 - [07/Mar/2026] "GET / HTTP/1.1" 200 -</div>' +
-      '<div class="qt-line" style="opacity:1;height:auto;color:#8e8e93">127.0.0.1 - [07/Mar/2026] "GET /favicon.ico HTTP/1.1" 404 -</div>';
+    right.innerHTML = SERVER_LINES;
   }
 
   function unfillDemoSplit() {
@@ -97,11 +98,8 @@ window.addEventListener('DOMContentLoaded', () => {
   function killDemoSplit() {
     const right = document.getElementById('qt-demo-right');
     if (!right) return;
-    right.innerHTML =
-      '<div class="qt-line" style="opacity:1;height:auto"><span class="qt-prompt">~</span> python3 -m http.server 8080</div>' +
-      '<div class="qt-line" style="opacity:1;height:auto;color:#30d158">Serving HTTP on :: port 8080 (http://[::]:8080/) ...</div>' +
-      '<div class="qt-line" style="opacity:1;height:auto;color:#8e8e93">127.0.0.1 - [07/Mar/2026] "GET / HTTP/1.1" 200 -</div>' +
-      '<div class="qt-line" style="opacity:1;height:auto;color:#ff6b6b">^C</div>' +
+    right.innerHTML = SERVER_LINES +
+      '<div class="qt-line qt-err" style="opacity:1;height:auto">^C</div>' +
       '<div class="qt-line" style="opacity:1;height:auto"><span class="qt-prompt">~</span> <span class="qt-cursor blink"></span></div>';
   }
 
@@ -271,16 +269,15 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Show FAB after scrolling past hero
+  // Show FAB once the "Try it" section comes into view
   ScrollTrigger.create({
-    trigger: '#features',
+    trigger: '#try',
     start: 'top 80%',
     onEnter: () => toggleFab.classList.add('visible'),
     onLeaveBack: () => { if (!interactiveOpen) toggleFab.classList.remove('visible'); }
   });
 
   // Section reveals
-  gsap.utils.toArray('.card').forEach((c, i) => { gsap.from(c, { scrollTrigger: { trigger: c, start: 'top 85%' }, y: 60, opacity: 0, duration: 0.8, delay: i * 0.1 }); });
   gsap.utils.toArray('.faq-item').forEach((t, i) => { gsap.from(t, { scrollTrigger: { trigger: '.faq-grid', start: 'top 80%' }, y: 20, opacity: 0, duration: 0.5, delay: i * 0.05 }); });
   gsap.from('.install-code', { scrollTrigger: { trigger: '.install-code', start: 'top 80%' }, y: 30, opacity: 0, duration: 0.8 });
 
@@ -333,10 +330,29 @@ window.addEventListener('DOMContentLoaded', () => {
       addNewTab();
     }
 
-    // Cmd+W — close tab
+    // Cmd+W — close pane, or the tab when it has one pane
     if (e.metaKey && e.key === 'w' && interactiveOpen) {
       e.preventDefault();
-      if (state.tabs.length > 1) closeTab(state.activeTabId);
+      const tree = paneTrees.get(state.activeTabId);
+      if (tree && tree.type === 'split') closePane(focusedPaneId);
+      else if (state.tabs.length > 1) closeTab(state.activeTabId);
+    }
+
+    // Cmd+D / Cmd+Shift+D — split side by side / top and bottom
+    if (e.metaKey && e.code === 'KeyD' && interactiveOpen) {
+      e.preventDefault();
+      splitPane(focusedPaneId, e.shiftKey ? 'v' : 'h');
+    }
+
+    // Cmd+] / Cmd+[ — next / previous pane
+    if (e.metaKey && !e.shiftKey && (e.code === 'BracketRight' || e.code === 'BracketLeft') && interactiveOpen) {
+      e.preventDefault();
+      const leaves = collectLeaves(paneTrees.get(state.activeTabId));
+      if (leaves.length > 1) {
+        const step = e.code === 'BracketRight' ? 1 : -1;
+        const i = leaves.indexOf(focusedPaneId);
+        focusPaneById(leaves[(i + step + leaves.length) % leaves.length]);
+      }
     }
 
     // Cmd+1-9 — switch tabs
@@ -504,16 +520,17 @@ window.addEventListener('DOMContentLoaded', () => {
      PANE MANAGEMENT & XTERM.JS
      ═══════════════════════════════════════════════ */
 
+  // Tokyo Night
   const xtermTheme = {
-    background: '#0d0d0d', foreground: '#c8c8c8',
-    cursor: '#00e5bf', cursorAccent: '#0d0d0d',
-    selectionBackground: 'rgba(0,229,191,0.3)',
-    black: '#1a1a1a', red: '#ff6b6b', green: '#30d158',
-    yellow: '#ff9f0a', blue: '#00b4d8', magenta: '#bf5af2',
-    cyan: '#00e5bf', white: '#c8c8c8',
-    brightBlack: '#636366', brightRed: '#ff6b6b', brightGreen: '#30d158',
-    brightYellow: '#ff9f0a', brightBlue: '#00b4d8', brightMagenta: '#bf5af2',
-    brightCyan: '#00e5bf', brightWhite: '#ffffff',
+    background: '#1a1b26', foreground: '#c0caf5',
+    cursor: '#c0caf5', cursorAccent: '#1a1b26',
+    selectionBackground: 'rgba(122,162,247,0.3)',
+    black: '#15161e', red: '#f7768e', green: '#9ece6a',
+    yellow: '#e0af68', blue: '#7aa2f7', magenta: '#bb9af7',
+    cyan: '#7dcfff', white: '#a9b1d6',
+    brightBlack: '#565f89', brightRed: '#f7768e', brightGreen: '#9ece6a',
+    brightYellow: '#e0af68', brightBlue: '#7aa2f7', brightMagenta: '#bb9af7',
+    brightCyan: '#7dcfff', brightWhite: '#c0caf5',
   };
 
   function renderPanes() {
@@ -598,8 +615,8 @@ window.addEventListener('DOMContentLoaded', () => {
     const P = '\x1b[36m~ \x1b[0m';
     function wp() { terminal.write(P); }
 
-    terminal.writeln('\x1b[36mmacuake\x1b[0m v0.1.0 \x1b[90m\u2014 interactive API emulator\x1b[0m');
-    terminal.writeln('\x1b[90mType \x1b[37mhelp\x1b[90m for available commands. Press \x1b[37mOption+Space\x1b[90m to close.\x1b[0m');
+    terminal.writeln('\x1b[34mShade\x1b[0m \x1b[90m\u2014 demo shell in your browser\x1b[0m');
+    terminal.writeln('\x1b[90mType \x1b[37mhelp\x1b[90m for shortcuts. Try \x1b[37m\u2318D\x1b[90m to split. \x1b[37mOption+Space\x1b[90m or \x1b[37mEsc\x1b[90m to hide.\x1b[0m');
     terminal.writeln('');
     wp();
 
@@ -623,6 +640,7 @@ window.addEventListener('DOMContentLoaded', () => {
     terminal.attachCustomKeyEventHandler((e) => {
       // Let browser/app handle Cmd+key combos
       if (e.metaKey && (e.key === 'v' || e.key === 'c' || e.key === 't' || e.key === 'w')) return false;
+      if (e.metaKey && (e.code === 'KeyD' || e.code === 'BracketLeft' || e.code === 'BracketRight')) return false;
       if (e.metaKey && e.key >= '1' && e.key <= '9') return false;
       return true;
     });

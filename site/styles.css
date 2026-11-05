@@ -1,7 +1,11 @@
+/* Tokyo Night */
 :root {
-  --bg: #000; --card: #0a0a0a; --fg: #fff; --muted: #8e8e93;
-  --line: #2c2c2e; --accent: #00e5bf; --accent-2: #00b4d8;
-  --radius: 20px; --term-bg: #0d0d0d; --term-bar: #191919;
+  --bg: #16161e; --card: #1a1b26; --fg: #c0caf5; --fg-dim: #a9b1d6;
+  --muted: #9aa5ce; --comment: #737aa2; --line: #292e42;
+  --accent: #7aa2f7; --accent-2: #bb9af7; --on-accent: #16161e;
+  --green: #9ece6a; --cyan: #7dcfff; --red: #f7768e; --yellow: #e0af68;
+  --radius: 20px; --term-bg: #1a1b26; --term-bar: #16161e;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; margin: 0; }
 html { height: 100%; overflow-x: hidden; }
@@ -18,7 +22,7 @@ a { color: inherit; }
 header.nav {
   position: fixed; top: 0; left: 0; right: 0; z-index: 200;
   backdrop-filter: saturate(180%) blur(20px);
-  background: rgba(0,0,0,0.82);
+  background: rgba(22,22,30,0.85);
   border-bottom: 1px solid rgba(255,255,255,0.06);
 }
 .nav__inner { display: flex; align-items: center; justify-content: space-between; height: 48px; }
@@ -27,7 +31,7 @@ header.nav {
   width: 32px; height: 32px; border-radius: 8px;
   display: grid; place-items: center;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #000; font-size: 18px; font-weight: 700; font-family: monospace;
+  color: var(--on-accent); font-size: 18px; font-weight: 700; font-family: monospace;
 }
 .nav__right { display: flex; align-items: center; gap: 12px; }
 .nav__links { display: flex; align-items: center; gap: 0; }
@@ -39,8 +43,8 @@ header.nav {
 .alpha-badge {
   display: inline-block; padding: 3px 10px; border-radius: 20px;
   font-size: 11px; font-weight: 700; letter-spacing: .04em;
-  background: rgba(0,229,191,0.15); color: var(--accent);
-  border: 1px solid rgba(0,229,191,0.3);
+  background: rgba(122,162,247,0.15); color: var(--accent);
+  border: 1px solid rgba(122,162,247,0.3);
 }
 
 /* ── Hero ── */
@@ -59,7 +63,7 @@ header.nav {
 h1.hero-title {
   font-size: clamp(56px, 10vw, 104px); font-weight: 700; line-height: 1;
   letter-spacing: -.04em;
-  background: linear-gradient(180deg, #fff 20%, #86868b 100%);
+  background: linear-gradient(180deg, var(--fg) 25%, var(--accent) 100%);
   -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
 }
 .hero-subtitle {
@@ -81,7 +85,7 @@ h1.hero-title {
   font-size: 17px; font-weight: 600; transition: all .2s cubic-bezier(.4,0,.2,1);
 }
 .btn:hover { transform: scale(1.05); }
-.btn--primary { background: var(--accent); color: #000; }
+.btn--primary { background: var(--accent); color: var(--on-accent); }
 .btn--secondary { background: transparent; border: 1px solid var(--line); color: var(--fg); }
 .btn svg { width: 20px; height: 20px; }
 
@@ -139,7 +143,7 @@ h1.hero-title {
   width: 18px; height: 18px; border-radius: 4px;
   display: grid; place-items: center;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #000; font-size: 11px; font-weight: 700; font-family: monospace;
+  color: var(--on-accent); font-size: 11px; font-weight: 700; font-family: monospace;
 }
 .qt-tabs { display: flex; gap: 2px; flex: 1; overflow: hidden; }
 .qt-tab {
@@ -197,7 +201,7 @@ h1.hero-title {
   background: var(--term-bg);
   height: calc(50vh - 48px - 34px - 5px);
   font-family: "SF Mono", Menlo, "Courier New", monospace;
-  font-size: 13px; line-height: 1.7; color: #c8c8c8;
+  font-size: 13px; line-height: 1.7; color: var(--fg-dim);
   overflow: hidden; position: relative;
 }
 .qt-body.split { display: flex; flex-direction: row; }
@@ -240,7 +244,7 @@ h1.hero-title {
   border-radius: 2px; transition: border-color .15s;
 }
 /* Only show focus border when there are multiple panes (split) */
-.qt-pane.focused.has-siblings::after { border-color: rgba(0,229,191,0.3); }
+.qt-pane.focused.has-siblings::after { border-color: rgba(122,162,247,0.3); }
 
 /* Divider */
 .qt-divider {
@@ -254,15 +258,15 @@ h1.hero-title {
 /* Bottom glow edge */
 .qt-edge {
   height: 5px;
-  background: linear-gradient(180deg, rgba(0,229,191,0.12) 0%, transparent 100%);
+  background: linear-gradient(180deg, rgba(122,162,247,0.12) 0%, transparent 100%);
   border-radius: 0 0 6px 6px;
-  box-shadow: 0 6px 24px rgba(0,229,191,0.08), 0 2px 8px rgba(0,0,0,0.5);
+  box-shadow: 0 6px 24px rgba(122,162,247,0.08), 0 2px 8px rgba(0,0,0,0.5);
 }
 
 /* Backdrop overlay when terminal is open interactively */
 .qt-backdrop {
   display: none; position: fixed; inset: 0; z-index: 140;
-  background: rgba(0,0,0,0.4);
+  background: rgba(16,17,26,0.55);
   backdrop-filter: blur(2px);
 }
 .qt-backdrop.visible { display: block; }
@@ -270,19 +274,30 @@ h1.hero-title {
 /* Terminal text */
 .qt-line { white-space: pre; overflow: hidden; }
 .qt-prompt { color: var(--accent); user-select: none; }
-.qt-cmd { color: #fff; }
+.qt-cmd { color: var(--fg); }
 .qt-cursor {
   display: inline-block; width: 7px; height: 14px;
   background: var(--accent); vertical-align: text-bottom;
 }
 .qt-cursor.blink { animation: blink 1s step-end infinite; }
 @keyframes blink { 50% { opacity: 0; } }
-.qt-out { color: #8e8e93; }
+.qt-out { color: var(--comment); }
 .qt-line.qt-claude { line-height: 1; margin: 0; padding: 0; }
-.qt-ok { color: #30d158; }
-.qt-jk { color: #00b4d8; }
-.qt-jv { color: #30d158; }
-.qt-js { color: #ff6b6b; }
+.qt-ok { color: var(--green); }
+.qt-jk { color: var(--cyan); }
+.qt-jv { color: var(--green); }
+.qt-js { color: var(--red); }
+.qt-err { color: var(--red); }
+.qt-note { color: var(--comment); font-style: italic; }
+.qt-key {
+  display: inline-block; padding: 0 6px; border-radius: 4px;
+  background: rgba(122,162,247,0.14); border: 1px solid rgba(122,162,247,0.35);
+  color: var(--accent); font-size: 12px; line-height: 1.5;
+}
+
+/* Inline links in prose sections */
+.prose-link { color: var(--accent); text-decoration: none; }
+.prose-link:hover { text-decoration: underline; }
 
 /* ── Toggle button (floating) ── */
 .toggle-fab {
@@ -290,39 +305,24 @@ h1.hero-title {
   display: flex; align-items: center; gap: 8px;
   padding: 10px 20px; border: none; border-radius: 980px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #000; font-size: 14px; font-weight: 700;
+  color: var(--on-accent); font-size: 14px; font-weight: 700;
   font-family: "SF Mono", Menlo, monospace;
   cursor: pointer; transition: all .25s;
-  box-shadow: 0 4px 20px rgba(0,229,191,0.3);
+  box-shadow: 0 4px 20px rgba(122,162,247,0.3);
   opacity: 0; pointer-events: none;
 }
 .toggle-fab.visible { opacity: 1; pointer-events: auto; }
-.toggle-fab:hover { transform: scale(1.08); box-shadow: 0 6px 28px rgba(0,229,191,0.4); }
+.toggle-fab:hover { transform: scale(1.08); box-shadow: 0 6px 28px rgba(122,162,247,0.4); }
 .toggle-fab:active { transform: scale(0.96); }
 
 /* ── Features ── */
-.features { padding: 120px 0; }
 .section-heading {
   font-size: clamp(32px, 5vw, 48px); font-weight: 700;
   text-align: center; margin: 0 0 60px; letter-spacing: -.02em;
 }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
-.card {
-  background: linear-gradient(135deg, rgba(255,255,255,.04), rgba(255,255,255,.01));
-  border: 1px solid rgba(255,255,255,.08); border-radius: var(--radius);
-  padding: 32px; transition: all .3s;
-}
-.card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 20px 40px rgba(0,0,0,.3);
-  border-color: rgba(0,229,191,.2);
-}
-.card-icon { font-size: 36px; margin-bottom: 14px; }
-.card h4 { margin: 0 0 8px; font-size: 19px; font-weight: 600; }
-.card p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
 
 /* ── Try It (description only, no separate terminal) ── */
-.try-it { padding: 0 0 100px; text-align: center; }
+.try-it { padding: 120px 0 100px; text-align: center; }
 .try-it .subtitle { color: var(--muted); margin: 0 0 24px; font-size: 17px; line-height: 1.6; }
 .try-it kbd {
   display: inline-block; padding: 3px 10px; border-radius: 6px;
@@ -338,19 +338,24 @@ h1.hero-title {
   display: inline-flex; align-items: center; gap: 10px;
   padding: 14px 28px; border: none; border-radius: 980px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #000; font-size: 17px; font-weight: 700;
+  color: var(--on-accent); font-size: 17px; font-weight: 700;
   font-family: "SF Mono", Menlo, monospace;
   cursor: pointer; transition: all .25s;
-  box-shadow: 0 4px 20px rgba(0,229,191,0.25);
+  box-shadow: 0 4px 20px rgba(122,162,247,0.25);
 }
-.try-btn:hover { transform: scale(1.06); box-shadow: 0 6px 28px rgba(0,229,191,0.4); }
+.try-btn:hover { transform: scale(1.06); box-shadow: 0 6px 28px rgba(122,162,247,0.4); }
 .try-btn:active { transform: scale(0.97); }
 
 /* ── Install ── */
 .install { padding: 80px 0 120px; }
-.install .subtitle { text-align: center; color: var(--muted); margin: 0 0 40px; font-size: 17px; }
+.install .subtitle { text-align: center; color: var(--muted); margin: 0 0 40px; font-size: 17px; line-height: 1.6; }
+.install .subtitle + .subtitle { margin-top: -24px; }
+.install .subtitle code {
+  background: rgba(255,255,255,.06); padding: 2px 8px; border-radius: 6px;
+  font-family: "SF Mono", Menlo, monospace; font-size: 15px; color: var(--accent);
+}
 .install-code {
-  max-width: 600px; margin: 0 auto; background: #111;
+  max-width: 600px; margin: 0 auto; background: var(--card);
   border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px;
   font-family: "SF Mono", Menlo, monospace; font-size: 15px; color: var(--accent);
   overflow-x: auto; overflow-wrap: break-word;
@@ -439,17 +444,11 @@ footer a { color: var(--accent); text-decoration: none; }
   .qt-brand-icon { width: 16px; height: 16px; font-size: 10px; }
   .qt-brand { margin-right: 6px; padding-right: 6px; }
 
-  /* Features */
-  .features { padding: 80px 0; }
+  /* Headings */
   .section-heading { margin: 0 0 36px; }
-  .cards { grid-template-columns: 1fr; gap: 14px; }
-  .card { padding: 24px; }
-  .card-icon { font-size: 28px; margin-bottom: 10px; }
-  .card h4 { font-size: 17px; }
-  .card p { font-size: 14px; }
 
   /* Try it */
-  .try-it { padding: 0 0 60px; }
+  .try-it { padding: 80px 0 60px; }
   .try-it .subtitle { font-size: 15px; }
   .try-btn { padding: 12px 22px; font-size: 15px; }
 

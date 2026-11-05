@@ -2,25 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>macuake — Quake-style terminal for macOS</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <meta name="description" content="GPU-accelerated drop-down terminal for macOS. One hotkey, instant access. Powered by Ghostty.">
+  <title>Shade — a quick drop-down terminal for macOS</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A quick drop-down terminal for macOS. One hotkey, instant terminal, then it gets out of the way. Powered by Ghostty.">
+  <meta name="theme-color" content="#16161e">
 
-  <!-- Social / OG -->
+  <!-- Social / OG. Once the site has a domain, make og:image an absolute URL. -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="macuake — Quake-style terminal for macOS">
-  <meta property="og:description" content="GPU-accelerated drop-down terminal. Option+Space slides it down from the top. Tabs, split panes, MCP server. Powered by Ghostty.">
-  <meta property="og:url" content="https://macuake.com/">
-  <meta property="og:image" content="https://macuake.com/og.png">
+  <meta property="og:title" content="Shade — a quick drop-down terminal for macOS">
+  <meta property="og:description" content="Option+Space slides a terminal down from the top of the screen. Tabs, split panes, your Ghostty config. Nothing else.">
+  <meta property="og:image" content="og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:site_name" content="macuake">
+  <meta property="og:site_name" content="Shade">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="macuake — Quake-style terminal for macOS">
-  <meta name="twitter:description" content="GPU-accelerated drop-down terminal. Option+Space slides it down. Tabs, panes, MCP. Powered by Ghostty.">
-  <meta name="twitter:image" content="https://macuake.com/og.png">
-  <meta name="twitter:creator" content="@menemy">
+  <meta name="twitter:title" content="Shade — a quick drop-down terminal for macOS">
+  <meta name="twitter:description" content="Option+Space slides a terminal down from the top of the screen. Tabs, split panes, your Ghostty config. Nothing else.">
+  <meta name="twitter:image" content="og.png">
 
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>~</text></svg>">
 
@@ -45,14 +44,13 @@
   <div class="wrap nav__inner">
     <div class="brand">
       <div class="brand__logo">~</div>
-      <div>macuake</div>
+      <div>Shade</div>
     </div>
     <div class="nav__right">
-      <span class="alpha-badge">BETA</span>
+      <span class="alpha-badge">ALPHA</span>
       <nav class="nav__links">
-        <a href="#features">Features</a>
         <a href="#install">Install</a>
-        <a href="https://github.com/menemy/macuake" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;padding:6px 10px" aria-label="GitHub"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.79 23.4c.6.1.82-.26.82-.58v-2.02c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.21.08 1.85 1.24 1.85 1.24 1.07 1.84 2.8 1.31 3.48 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.9 0-1.3.47-2.36 1.24-3.19-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.22a11.5 11.5 0 0 1 6 0c2.3-1.54 3.3-1.22 3.3-1.22.66 1.65.24 2.87.12 3.17.77.83 1.24 1.9 1.24 3.2 0 4.58-2.8 5.6-5.48 5.9.43.37.82 1.11.82 2.24v3.32c0 .32.21.69.82.58A12 12 0 0 0 12 .5Z"/></svg></a>
+        <a href="https://github.com/scottwater/shade" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;padding:6px 10px" aria-label="GitHub"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.79 23.4c.6.1.82-.26.82-.58v-2.02c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.21.08 1.85 1.24 1.85 1.24 1.07 1.84 2.8 1.31 3.48 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.9 0-1.3.47-2.36 1.24-3.19-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.22a11.5 11.5 0 0 1 6 0c2.3-1.54 3.3-1.22 3.3-1.22.66 1.65.24 2.87.12 3.17.77.83 1.24 1.9 1.24 3.2 0 4.58-2.8 5.6-5.48 5.9.43.37.82 1.11.82 2.24v3.32c0 .32.21.69.82.58A12 12 0 0 0 12 .5Z"/></svg></a>
       </nav>
     </div>
   </div>
@@ -94,20 +92,20 @@
   <section class="hero-sequence">
     <div class="hero-sticky">
       <div class="hero-content" id="hero-content">
-        <h1 class="hero-title">macuake</h1>
-        <p class="hero-subtitle">Quake-style drop-down terminal for macOS.</p>
+        <h1 class="hero-title">Shade</h1>
+        <p class="hero-subtitle">A quick drop-down terminal for macOS.</p>
         <p class="hero-description">
-          One hotkey. Instant terminal. <code>Option+Space</code> slides it down from the top.
-          GPU-accelerated by Ghostty. Tabs, split panes, MCP control.
+          One hotkey. Instant terminal. <code>Option+Space</code> slides it down from the top of the screen,
+          and the same key puts it away. GPU-accelerated by Ghostty. Tabs and split panes. Nothing else.
         </p>
         <div class="cta">
-          <a class="btn btn--primary" href="https://github.com/menemy/macuake/releases" target="_blank" rel="noopener">
+          <a class="btn btn--primary" href="#install">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Download
+            Build it
           </a>
-          <a class="btn btn--secondary" href="https://github.com/menemy/macuake" target="_blank" rel="noopener">
+          <a class="btn btn--secondary" href="https://github.com/scottwater/shade" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.79 23.4c.6.1.82-.26.82-.58v-2.02c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.21.08 1.85 1.24 1.85 1.24 1.07 1.84 2.8 1.31 3.48 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.9 0-1.3.47-2.36 1.24-3.19-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.22a11.5 11.5 0 0 1 6 0c2.3-1.54 3.3-1.22 3.3-1.22.66 1.65.24 2.87.12 3.17.77.83 1.24 1.9 1.24 3.2 0 4.58-2.8 5.6-5.48 5.9.43.37.82 1.11.82 2.24v3.32c0 .32.21.69.82.58A12 12 0 0 0 12 .5Z"/></svg>
-            Source Code
+            Source code
           </a>
         </div>
       </div>
@@ -120,52 +118,13 @@
     </div>
   </section>
 
-  <!-- ════ Features ════ -->
-  <section id="features" class="features">
-    <div class="wrap">
-      <h2 class="section-heading">Built for speed.</h2>
-      <div class="cards">
-        <article class="card">
-          <div class="card-icon">&#x26A1;</div>
-          <h4>GPU-accelerated</h4>
-          <p>Powered by GhosttyKit's Metal renderer. Buttery smooth scrolling, true color, ligatures, and GPU text shaping.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon">&#x2328;&#xFE0F;</div>
-          <h4>One hotkey</h4>
-          <p>Option+Space (customizable) toggles the terminal from any app. Slides down from the top. No Dock icon.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon">&#x1F4D1;</div>
-          <h4>Tabs &amp; split panes</h4>
-          <p>Multiple terminal sessions with native split panes. Navigate with keyboard shortcuts or the API.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon">&#x1F3A8;</div>
-          <h4>Ghostty themes</h4>
-          <p>Use any Ghostty config: fonts, colors, opacity, keybindings. Edit once, applies to all panes.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon">&#x1F916;</div>
-          <h4>MCP server built-in</h4>
-          <p>Control the terminal from Claude Code, Cursor, or any MCP client. 17 tools: execute, read, split, focus, and more.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon">&#x1F50C;</div>
-          <h4>Socket API</h4>
-          <p>Unix socket at /tmp/macuake.sock for scripting. Same 17 commands. Build your own integrations.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
   <!-- ════ Try It ════ -->
   <section id="try" class="try-it">
     <div class="wrap">
-      <h2 class="section-heading">Try the API</h2>
+      <h2 class="section-heading">Try it here</h2>
       <p class="subtitle">
-        Press <kbd>Option</kbd>+<kbd>Space</kbd> or click the button below &mdash; a terminal will slide down from the top of the page, just like in the real app.<br>
-        Type <code>help</code> for all commands: <code>macuake state</code>, <code>macuake list</code>, <code>macuake split</code>, <code>macuake settings</code>, <code>ls</code>, <code>neofetch</code>, and more.
+        Press <kbd>Option</kbd>+<kbd>Space</kbd> or click the button. A terminal slides down from the top of the page, like the real app.<br>
+        Split it with <kbd>&#x2318;</kbd><kbd>D</kbd>, hop between panes with <kbd>&#x2318;</kbd><kbd>]</kbd>, and type <code>help</code> for the rest.
       </p>
       <button class="try-btn" id="try-btn">&#x2325; Space &mdash; Open Terminal</button>
     </div>
@@ -175,41 +134,49 @@
   <section id="install" class="install">
     <div class="wrap">
       <h2 class="section-heading">Install</h2>
-      <p class="subtitle">macOS 14+ (Sonoma). Universal binary (Apple Silicon + Intel).</p>
+      <p class="subtitle">
+        Grab <code>Shade.dmg</code> from the
+        <a class="prose-link" href="https://github.com/scottwater/shade/releases" target="_blank" rel="noopener">releases page</a>
+        and drag Shade into Applications. One build for every Mac on macOS 14+.<br>
+        It isn't notarized, so on first launch open System Settings &rarr; Privacy &amp; Security and click <strong>Open Anyway</strong>.
+      </p>
+      <p class="subtitle">
+        Or build it yourself. You need full Xcode with a Swift 6 toolchain (the command line tools alone aren't enough).
+      </p>
       <div class="install-code">
-        <div class="comment"># Homebrew</div>
-        <div>brew install --cask menemy/macuake/macuake</div>
+        <div>git clone --recursive https://github.com/scottwater/shade.git</div>
+        <div>cd shade</div>
+        <div>./scripts/download-ghosttykit.sh</div>
+        <div>./scripts/build-install.sh --install</div>
+        <div>open /Applications/Shade_dev.app</div>
       </div>
-      <p class="subtitle" style="margin-top:24px;margin-bottom:24px">or download manually:</p>
-      <div class="install-code">
-        <div class="comment"># Download from GitHub Releases</div>
-        <div>curl -LO https://github.com/menemy/macuake/releases/latest/download/Macuake.dmg</div>
-        <div>open Macuake.dmg</div>
-        <div class="comment"># Drag to /Applications</div>
-      </div>
+      <p class="subtitle" style="margin-top:24px">
+        Prefer to build Ghostty's engine from source too? See the
+        <a class="prose-link" href="https://github.com/scottwater/shade#building-step-by-step" target="_blank" rel="noopener">step-by-step build notes</a>.
+      </p>
     </div>
   </section>
 
-  <!-- ════ Why macuake ════ -->
+  <!-- ════ Why Shade ════ -->
   <section id="why" class="why">
     <div class="wrap">
-      <h2 class="section-heading">Your terminal companion.</h2>
-      <p class="why-sub">Keep your primary terminal for deep work. Use macuake for the quick hits &mdash; a fast, native drop-down layer that is there when you need it, and gone when you don't.</p>
+      <h2 class="section-heading">A companion, not a replacement.</h2>
+      <p class="why-sub">Keep your main terminal for deep work. Use Shade for the quick hits: a fast, native drop-down that's there when you need it and gone when you don't.</p>
       <div class="why-cards">
         <div class="why-card">
           <div class="why-icon">&#x26A1;</div>
           <h4>Instant context</h4>
-          <p>A single keystroke summons your terminal from anywhere. Run a script, check a log, restart a server &mdash; without leaving your current window.</p>
+          <p>One keystroke from anywhere. Run a script, check a log, restart a server, then get back to the window you were in.</p>
         </div>
         <div class="why-card">
           <div class="why-icon">&#x1F3AF;</div>
-          <h4>Purpose-built</h4>
-          <p>No overwhelming settings, no tab clutter. Optimized entirely for the drop-down workflow with sensible defaults out of the box.</p>
+          <h4>Small on purpose</h4>
+          <p>Shade is a trimmed-down fork of macuake. It does one job, and there's less code to trust, run and keep up to date.</p>
         </div>
         <div class="why-card">
           <div class="why-icon">&#x1F91D;</div>
-          <h4>The perfect sidekick</h4>
-          <p>Designed to live alongside Ghostty, Kitty, or any terminal you love. The lightweight utility knife to your heavy-duty setup.</p>
+          <h4>Plays well with others</h4>
+          <p>Made to sit alongside Ghostty, Kitty or whatever terminal you love. It even shares Ghostty's config.</p>
         </div>
       </div>
     </div>
@@ -222,31 +189,35 @@
       <div class="faq-grid">
         <details class="faq-item">
           <summary>Do I need to replace Ghostty, Kitty, or my current terminal?</summary>
-          <p>No. macuake is designed to complement your existing terminal, not replace it. Use it as a drop-down layer for fast, context-switch-free actions. Keep your main terminal for deep work.</p>
+          <p>No. Shade complements your main terminal. Use it for quick, in-and-out work, and keep your main terminal for everything else.</p>
         </details>
         <details class="faq-item">
-          <summary>Does it support my Ghostty config?</summary>
-          <p>Yes. macuake reads your standard <code>~/.config/ghostty/config</code>. Fonts, colors, keybindings, opacity &mdash; all apply automatically.</p>
+          <summary>Does it use my Ghostty config?</summary>
+          <p>Yes. Shade reads your standard <code>~/.config/ghostty/config</code>, so fonts, themes, keybindings and opacity all apply. You can open or reload it from Settings &rarr; Terminal Appearance.</p>
         </details>
         <details class="faq-item">
           <summary>What about multiple monitors?</summary>
-          <p>macuake drops down on the display where your cursor is, or you can pin it to a specific monitor in Settings.</p>
+          <p>Shade drops down on the display your cursor is on, or you can pin it to a specific monitor in Settings.</p>
         </details>
         <details class="faq-item">
-          <summary>How do I use the MCP server?</summary>
-          <p>It is off by default. Turn it on in Settings &rarr; API, then add it to Claude Code with the access token from <code>~/Library/Application Support/macuake/mcp-token</code>: <code>claude mcp add --transport http macuake http://127.0.0.1:19876/mcp --header "Authorization: Bearer &lt;token&gt;"</code>. Works with any MCP client. 17 tools for full terminal control.</p>
+          <summary>Where's the MCP server or the scripting API?</summary>
+          <p>Shade left them out on purpose. It's meant to be a quick terminal and nothing more. If you want an MCP server or a socket API to drive the terminal, use <a href="https://github.com/menemy/macuake" target="_blank" rel="noopener">macuake</a>, the project Shade is forked from.</p>
         </details>
         <details class="faq-item">
-          <summary>What&rsquo;s the performance impact?</summary>
-          <p>Near zero. macuake uses ~20MB idle, GPU rendering via Metal. No Electron, no web views. Pure native Swift + GhosttyKit.</p>
+          <summary>Can anything control it remotely?</summary>
+          <p>No. Shade opens no socket and no port, and makes no network requests of its own. It has no telemetry and doesn't check for updates. What runs inside it is up to you and your shell.</p>
         </details>
         <details class="faq-item">
-          <summary>Is it safe? Can anything control my terminal remotely?</summary>
-          <p>The MCP server and Socket API are <strong>disabled by default</strong>. You explicitly enable them in Settings when you need AI or scripting access. When disabled, nothing can send commands to macuake. No network access, no telemetry, no analytics.</p>
+          <summary>How do I update it?</summary>
+          <p>Pull the repo and run <code>./scripts/build-install.sh --install</code> again. Your settings are kept.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Where did Shade come from?</summary>
+          <p>It's a fork of <a href="https://github.com/menemy/macuake" target="_blank" rel="noopener">macuake</a> by <a href="https://github.com/menemy" target="_blank" rel="noopener">Maksim Nagaev</a>, which built the drop-down panel, the Ghostty integration, tabs and split panes. Shade keeps that core and drops the rest. If Shade is useful to you, star the original.</p>
         </details>
         <details class="faq-item">
           <summary>Is it open source?</summary>
-          <p>Yes, MIT license. <a href="https://github.com/menemy/macuake" target="_blank" rel="noopener">github.com/menemy/macuake</a></p>
+          <p>Yes, under the MIT license, like macuake. <a href="https://github.com/scottwater/shade" target="_blank" rel="noopener">github.com/scottwater/shade</a></p>
         </details>
       </div>
     </div>
@@ -255,7 +226,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Made by <a href="https://www.linkedin.com/in/nagaev-maksim/" target="_blank" rel="noopener">Maksim Nagaev</a> &bull; macuake is open source under MIT &bull; Powered by <a href="https://ghostty.org" target="_blank" rel="noopener">Ghostty</a></p>
+    <p>Shade is a fork of <a href="https://github.com/menemy/macuake" target="_blank" rel="noopener">macuake</a> by <a href="https://github.com/menemy" target="_blank" rel="noopener">Maksim Nagaev</a> &bull; MIT licensed &bull; Powered by <a href="https://ghostty.org" target="_blank" rel="noopener">Ghostty</a></p>
   </div>
 </footer>
 

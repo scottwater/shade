@@ -1,47 +1,39 @@
 /* ═══════════════════════════════════════════════
-   SHELL EMULATOR — command handler & virtual FS
-   kitty-style CLI: macuake <command> [--flags]
+   SHELL EMULATOR — a toy shell for the demo terminal
+   Shade itself has no CLI or API; tabs and splits are driven
+   by the same keyboard shortcuts as the real app (see app.js).
    ═══════════════════════════════════════════════ */
 
 window.MQ_SHELL = {
 
   completions: [
-    'macuake state','macuake ls','macuake toggle','macuake show','macuake hide',
-    'macuake new-tab','macuake new-tab --title','macuake close-tab','macuake close-tab --match',
-    'macuake focus-tab','macuake focus-tab --match',
-    'macuake split --horizontal','macuake split --vertical',
-    'macuake close-pane','macuake send-text','macuake send-key',
-    'macuake launch','macuake get-text','macuake get-text --lines',
-    'macuake pin','macuake unpin',
-    'macuake resize --width','macuake resize --height',
-    'macuake settings','macuake clear',
-    'ls','pwd','whoami','echo','cat README.md','cat Package.swift','neofetch','clear','help',
-    'fortune','cowsay','matrix','nmap','top','uptime','date','sl','brew install macuake'
+    'help','shortcuts','split','vsplit','close',
+    'ls','pwd','whoami','echo','cat README.md','cat config','neofetch','clear',
+    'fortune','cowsay','matrix','nmap','top','uptime','date','sl','brew install shade'
   ],
 
   // Virtual filesystem for cat
   files: {
     'README.md': [
-      '\x1b[1m# macuake\x1b[0m', '',
-      '\x1b[90m> Quake-style drop-down terminal for macOS, powered by Ghostty.\x1b[0m', '',
+      '\x1b[1m# Shade\x1b[0m', '',
+      '\x1b[90m> A quick drop-down terminal for macOS, powered by Ghostty.\x1b[0m', '',
       'One hotkey. Instant terminal. \x1b[36mOption+Space\x1b[0m slides it down from the top.', '',
       '\x1b[1m## Features\x1b[0m',
       '- GPU-accelerated (GhosttyKit Metal renderer)',
       '- Hotkey toggle from any app',
       '- Tabs & split panes',
-      '- MCP server (17 tools)',
-      '- Socket API at /tmp/macuake.sock',
-      '- Auto-updates via Sparkle'
+      '- Your Ghostty config, as is', '',
+      '\x1b[1m## Not included\x1b[0m',
+      '- No MCP server, no socket API, no update checks', '',
+      '\x1b[90mForked from macuake by Maksim Nagaev.\x1b[0m'
     ],
-    'Package.swift': [
-      '\x1b[35mimport\x1b[0m PackageDescription', '',
-      '\x1b[35mlet\x1b[0m package = \x1b[36mPackage\x1b[0m(',
-      '    name: \x1b[31m"Macuake"\x1b[0m,',
-      '    platforms: [.\x1b[36mmacOS\x1b[0m(.\x1b[36mv14\x1b[0m)],',
-      '    targets: [',
-      '        .\x1b[36mexecutableTarget\x1b[0m(name: \x1b[31m"Macuake"\x1b[0m, ...)',
-      '    ]',
-      ')'
+    'config': [
+      '\x1b[90m# ~/.config/ghostty/config — Shade reads this as is\x1b[0m',
+      'theme = \x1b[32mTokyoNight\x1b[0m',
+      'font-family = \x1b[32mJetBrainsMono Nerd Font\x1b[0m',
+      'font-size = \x1b[33m14\x1b[0m',
+      'macos-option-as-alt = \x1b[33mtrue\x1b[0m',
+      'copy-on-select = \x1b[32mclipboard\x1b[0m'
     ],
   },
 
@@ -49,45 +41,15 @@ window.MQ_SHELL = {
   neofetch: [
     ['\x1b[32m                    \'c.          ', '\x1b[36muser\x1b[0m@\x1b[36mmacbook\x1b[0m'],
     ['\x1b[32m                 ,xNMM.          ', '\x1b[0m-----------'],
-    ['\x1b[32m               .OMMMMo            ', '\x1b[36mOS:\x1b[0m macOS Sonoma 14.2'],
-    ['\x1b[32m               OMMM0,             ', '\x1b[36mHost:\x1b[0m MacBook Pro (M3 Pro)'],
+    ['\x1b[32m               .OMMMMo            ', '\x1b[36mOS:\x1b[0m macOS Tahoe 26'],
+    ['\x1b[32m               OMMM0,             ', '\x1b[36mHost:\x1b[0m MacBook Pro'],
     ['\x1b[32m     .;loddo:\' loolloddol;.      ', '\x1b[36mShell:\x1b[0m zsh 5.9'],
-    ['\x1b[32m   cKMMMMMMMMMMNWMMMMMMMMMM0:     ', '\x1b[36mTerminal:\x1b[0m macuake 0.1.0'],
-    ['\x1b[32m .KMMMMMMMMMMMMMMMMMMMMMMMWd.     ', '\x1b[36mCPU:\x1b[0m Apple M3 Pro'],
-    ['\x1b[32m XMMMMMMMMMMMMMMMMMMMMMMMX.       ', '\x1b[36mMemory:\x1b[0m 18432 MiB'],
+    ['\x1b[32m   cKMMMMMMMMMMNWMMMMMMMMMM0:     ', '\x1b[36mTerminal:\x1b[0m Shade'],
+    ['\x1b[32m .KMMMMMMMMMMMMMMMMMMMMMMMWd.     ', '\x1b[36mTheme:\x1b[0m Tokyo Night'],
+    ['\x1b[32m XMMMMMMMMMMMMMMMMMMMMMMMX.       ', '\x1b[36mRenderer:\x1b[0m Metal (GhosttyKit)'],
   ],
 
-  lsOutput: ['MaQuake/', 'Package.swift', 'README.md', 'scripts/', 'vendor/', 'site/'],
-
-  readLines: [
-    'drwxr-xr-x  12 user staff  384 Mar  7 10:22 .',
-    '-rw-r--r--   1 user staff 2048 Mar  7 10:20 Package.swift',
-    '-rw-r--r--   1 user staff  890 Mar  7 09:30 README.md',
-    'drwxr-xr-x   8 user staff  256 Mar  7 10:22 MaQuake',
-    'drwxr-xr-x   4 user staff  128 Mar  7 09:15 scripts',
-  ],
-
-  validControlChars: ['c', 'd', 'z', 'l', 'u', 'a', 'e', 'k', 'w'],
-
-  // Parse --flag value pairs from parts array
-  parseFlags(parts) {
-    const flags = {};
-    const positional = [];
-    for (let i = 0; i < parts.length; i++) {
-      if (parts[i].startsWith('--')) {
-        const key = parts[i].slice(2);
-        // boolean flag if next is missing or another flag
-        if (i + 1 >= parts.length || parts[i + 1].startsWith('--')) {
-          flags[key] = true;
-        } else {
-          flags[key] = parts[++i];
-        }
-      } else {
-        positional.push(parts[i]);
-      }
-    }
-    return { flags, positional };
-  },
+  lsOutput: ['Shade/', 'Package.swift', 'README.md', 'scripts/', 'site/', 'vendor/'],
 
   /**
    * Handle a command from any pane's shell.
@@ -104,49 +66,44 @@ window.MQ_SHELL = {
     const G = '\x1b[32m', C = '\x1b[36m', Y = '\x1b[33m', R = '\x1b[31m';
     const D = '\x1b[90m', W = '\x1b[1m', N = '\x1b[0m';
 
-    // ── Shell built-ins ──
+    // ── Help ──
 
-    if (cmd === 'help') {
-      terminal.writeln(W + 'macuake' + N + ' — Quake-style terminal for macOS\r\n');
-      terminal.writeln(D + '  COMMANDS' + N);
-      const cmds = [
-        ['state',                    'Show terminal state (visible, pinned, tabs, panes)'],
-        ['ls',                       'List all tabs and panes'],
-        ['toggle',                   'Toggle terminal visibility'],
-        ['show / hide',              'Show or hide the terminal window'],
-        ['new-tab [--title NAME]',   'Create a new tab'],
-        ['close-tab [--match ID]',   'Close a tab (default: current)'],
-        ['focus-tab --match ID',     'Focus a tab by ID'],
-        ['split [--horizontal | --vertical]', 'Split the current pane'],
-        ['close-pane',               'Close the current pane'],
-        ['launch <cmd>',             'Run a command in the active pane'],
-        ['send-text <text>',         'Send text to the active pane'],
-        ['send-key <key>',           'Send Ctrl+key (c, d, z, l, ...)'],
-        ['get-text [--lines N]',     'Read terminal output (default: 5 lines)'],
-        ['pin / unpin',              'Pin or unpin above all windows'],
-        ['resize [--width N] [--height N]', 'Set width/height percent'],
-        ['settings',                 'Open the settings panel'],
-        ['clear',                    'Clear the terminal buffer'],
+    if (cmd === 'help' || cmd === 'shortcuts') {
+      terminal.writeln(W + 'Shade' + N + ' — a quick drop-down terminal for macOS\r\n');
+      terminal.writeln(D + '  This is a toy shell. Panes and tabs use the real shortcuts:' + N);
+      const keys = [
+        ['⌥ Space',     'Show / hide the terminal'],
+        ['⌘ D',         'Split side by side'],
+        ['⌘ ⇧ D',  'Split top and bottom'],
+        ['⌘ ] / ⌘ [', 'Next / previous pane'],
+        ['⌘ 1–9',  'Go to tab N (click + for a new tab)'],
+        ['Esc',              'Hide the terminal'],
       ];
-      cmds.forEach(([c, d]) => terminal.writeln('  ' + C + ('macuake ' + c).padEnd(40) + N + D + d + N));
+      keys.forEach(([k, d]) => terminal.writeln('  ' + C + k.padEnd(14) + N + D + d + N));
       terminal.writeln('');
-      terminal.writeln(D + '  SHELL' + N);
-      const sh = [
-        ['ls',          'List files'],
-        ['pwd',         'Current directory'],
-        ['whoami',      'Current user'],
-        ['echo <text>', 'Echo text'],
-        ['cat <file>',  'Show file contents'],
-        ['neofetch',    'System info'],
-        ['clear',       'Clear terminal'],
-        ['help',        'Show this help'],
-      ];
-      sh.forEach(([c, d]) => terminal.writeln('  ' + C + c.padEnd(40) + N + D + d + N));
+      terminal.writeln(D + '  If your browser grabs a shortcut, type ' + N + C + 'split' + N + D + ', ' + N + C + 'vsplit' + N + D + ' or ' + N + C + 'close' + N + D + '.' + N);
+      terminal.writeln(D + '  Also try: ' + N + 'ls  cat README.md  cat config  neofetch  fortune  cowsay' + N);
       return;
     }
+
+    // ── Demo helpers for panes (the real app uses shortcuts only) ──
+
+    if (cmd === 'split' || cmd === 'vsplit') {
+      ctx.splitPane(paneId, cmd === 'split' ? 'h' : 'v');
+      return;
+    }
+    if (cmd === 'close') {
+      const tree = ctx.paneTrees.get(ctx.state.activeTabId);
+      if (tree && tree.type !== 'leaf') ctx.closePane(paneId);
+      else terminal.writeln(Y + 'Only one pane here.' + N + D + ' Press ' + W + '⌥ Space' + N + D + ' to hide the terminal.' + N);
+      return;
+    }
+
+    // ── Shell built-ins ──
+
     if (cmd === 'clear') { terminal.clear(); return; }
-    if (cmd === 'ls' && parts[1] !== '--') { self.lsOutput.forEach(f => terminal.writeln(f.endsWith('/') ? '\x1b[34m' + f + '\x1b[0m' : f)); return; }
-    if (cmd === 'pwd') { terminal.writeln('/Users/user/Projects/macuake'); return; }
+    if (cmd === 'ls') { self.lsOutput.forEach(f => terminal.writeln(f.endsWith('/') ? '\x1b[34m' + f + '\x1b[0m' : f)); return; }
+    if (cmd === 'pwd') { terminal.writeln('/Users/user/Projects/shade'); return; }
     if (cmd === 'whoami') { terminal.writeln('user'); return; }
     if (cmd === 'echo') { terminal.writeln(parts.slice(1).join(' ')); return; }
     if (cmd === 'cat') {
@@ -162,79 +119,6 @@ window.MQ_SHELL = {
     }
 
     // ── Easter eggs ──
-
-    if (cmd === 'claude') {
-      const M = '\x1b[38;2;194;101;74m'; // Claude orange
-      terminal.writeln('');
-      terminal.writeln(M + ' \u2590\u259B\u2588\u2588\u2588\u259C\u258C' + N + '   ' + W + 'Claude Code' + N + ' ' + D + 'v2.1.71' + N);
-      terminal.writeln(M + '\u259D\u259C\u2588\u2588\u2588\u2588\u2588\u259B\u2598' + N + '  ' + D + 'Opus 4.6 with extended thinking' + N);
-      terminal.writeln(M + '  \u2598\u2598 \u259D\u259D' + N + '    ' + D + '~/Projects/macuake' + N);
-      terminal.writeln('');
-      const scenarios = [
-        // Rate limit
-        () => {
-          terminal.writeln(C + '>' + N + ' ' + W + 'refactor the entire codebase to Rust' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  Thinking...' + N);
-          terminal.writeln('');
-          terminal.writeln(Y + '  \u26A0 Claude is experiencing high demand right now.' + N);
-          terminal.writeln(Y + '  Your rate limit will reset in ' + W + '3h 47m' + N + Y + '.' + N);
-          terminal.writeln(D + '  Tip: Upgrade to Max for 20x higher usage.' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  (' + N + 'You stare at the terminal.' + D);
-          terminal.writeln('   The terminal stares back.' + D);
-          terminal.writeln('   You open a new tab and write the code yourself.)' + N);
-        },
-        // Context window
-        () => {
-          terminal.writeln(C + '>' + N + ' ' + W + 'fix one more bug please' + N);
-          terminal.writeln('');
-          terminal.writeln(Y + '  \u26A0 This conversation has used ' + W + '95%' + N + Y + ' of the context window.' + N);
-          terminal.writeln(Y + '  Auto-compacting conversation...' + N);
-          terminal.writeln(Y + '  Auto-compacting conversation...' + N);
-          terminal.writeln(Y + '  Auto-compacting conversation...' + N);
-          terminal.writeln('');
-          terminal.writeln(R + '  Error: Context window exceeded.' + N);
-          terminal.writeln(D + '  Claude has forgotten everything you discussed' + N);
-          terminal.writeln(D + '  for the past 2 hours. Start a new conversation.' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  (You whisper "I should have committed more often.")' + N);
-        },
-        // Max output tokens
-        () => {
-          terminal.writeln(C + '>' + N + ' ' + W + 'write comprehensive tests for every module' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  I\'ll write comprehensive tests for all 47 modules.' + N);
-          terminal.writeln(D + '  Starting with the first one...' + N);
-          terminal.writeln('');
-          terminal.writeln(G + '  // test_module_1.swift' + N);
-          terminal.writeln(G + '  func testInit() {' + N);
-          terminal.writeln(G + '    let sut = Modu\u2014' + N);
-          terminal.writeln('');
-          terminal.writeln(Y + '  \u26A0 Reached max output tokens for this turn.' + N);
-          terminal.writeln(D + '  (1 of 47 modules. 46 to go. Press Enter to continue.)' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  (The tests were never completed. They say Claude' + N);
-          terminal.writeln(D + '   is still thinking about testModule2 to this day.)' + N);
-        },
-        // 529 overloaded
-        () => {
-          terminal.writeln(C + '>' + N + ' ' + W + 'deploy to production' + N);
-          terminal.writeln('');
-          terminal.writeln(R + '  529 Overloaded' + N);
-          terminal.writeln(R + '  529 Overloaded' + N);
-          terminal.writeln(R + '  529 Overloaded' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  Claude is at capacity right now.' + N);
-          terminal.writeln(D + '  Please check back in:  ' + Y + '\u221E' + N);
-          terminal.writeln('');
-          terminal.writeln(D + '  (Friday 5pm deploy attempt #1 of 12.' + N);
-          terminal.writeln(D + '   You should not have waited until Friday.)' + N);
-        },
-      ];
-      scenarios[Math.floor(Math.random() * scenarios.length)]();
-      return;
-    }
 
     if (cmd === 'sudo') {
       const rest = parts.slice(1).join(' ');
@@ -254,7 +138,7 @@ window.MQ_SHELL = {
     }
 
     if (input === 'rm -rf /' || input === 'rm -rf /*' || input.startsWith('rm -rf /')) {
-      terminal.writeln(R + 'macuake: refusing to destroy root.' + N);
+      terminal.writeln(R + 'zsh: refusing to destroy root.' + N);
       terminal.writeln(D + 'nice try, chaos engineer.' + N);
       return;
     }
@@ -380,13 +264,13 @@ window.MQ_SHELL = {
     }
 
     if (cmd === 'brew') {
-      if (parts[1] === 'install' && parts[2] === 'macuake') {
-        terminal.writeln(G + '==> ' + N + W + 'Downloading macuake...' + N);
-        terminal.writeln(G + '==> ' + N + 'Pouring macuake-1.0.0.arm64_sonoma.bottle.tar.gz');
-        terminal.writeln(G + '\uD83C\uDF7A ' + N + W + 'macuake' + N + ' installed successfully');
-        terminal.writeln(D + 'Try: ' + C + 'macuake --quake-mode' + N);
+      if (parts[1] === 'install' && parts[2] === 'shade') {
+        terminal.writeln(Y + 'Warning: No available formula or cask with the name "shade".' + N);
+        terminal.writeln(D + 'Shade is build-from-source for now:' + N);
+        terminal.writeln('  ' + C + './scripts/download-ghosttykit.sh' + N);
+        terminal.writeln('  ' + C + './scripts/build-install.sh --install' + N);
       } else {
-        terminal.writeln(D + 'Usage: brew install macuake' + N);
+        terminal.writeln(D + 'Usage: brew install shade' + N);
       }
       return;
     }
@@ -417,7 +301,7 @@ window.MQ_SHELL = {
         return;
       }
       terminal.writeln(D + 'git: this is a demo terminal.' + N);
-      terminal.writeln(D + 'But yes, macuake ' + W + 'does' + N + D + ' support git.' + N);
+      terminal.writeln(D + 'In the real Shade, git is just git: it runs your own shell.' + N);
       return;
     }
 
@@ -508,13 +392,13 @@ window.MQ_SHELL = {
 
     if (cmd === 'apt-get' || cmd === 'apt' || cmd === 'yum' || cmd === 'dnf' || cmd === 'pacman') {
       terminal.writeln(R + cmd + ': command not found' + N);
-      terminal.writeln(D + 'This is macOS. Try ' + C + 'brew install macuake' + N);
+      terminal.writeln(D + 'This is macOS. Try ' + C + 'brew install shade' + N);
       return;
     }
 
     if (cmd === 'top' || cmd === 'htop') {
       terminal.writeln(W + 'PID    CPU%  MEM%  COMMAND' + N);
-      terminal.writeln(G + '1337   0.0   0.1   macuake' + N);
+      terminal.writeln(G + '1337   0.0   0.1   Shade' + N);
       terminal.writeln(D + '420    98.2  45.0   node_modules' + N);
       terminal.writeln(D + '9999   12.4  8.3    vscode --disable-gpu' + N);
       terminal.writeln(D + '666    0.0   99.9   chrome' + N);
@@ -576,7 +460,7 @@ window.MQ_SHELL = {
     }
 
     if (cmd === 'which') {
-      if (parts[1] === 'macuake') { terminal.writeln('/usr/local/bin/macuake'); }
+      if (parts[1] === 'shade') { terminal.writeln(D + 'shade not found (it is an app, not a command: /Applications/Shade_dev.app)' + N); }
       else { terminal.writeln(D + parts[1] + ' not found' + N); }
       return;
     }
@@ -649,227 +533,7 @@ window.MQ_SHELL = {
       return;
     }
 
-    // ── macuake CLI commands ──
-
-    if (cmd === 'macuake') {
-      const sub = parts[1];
-      const args = parts.slice(2);
-      const { flags, positional } = self.parseFlags(args);
-
-      if (!sub) { terminal.writeln(D + 'Usage: macuake <command> [flags]. Type ' + W + 'help' + N + D + ' for commands.' + N); return; }
-
-      // ── state ──
-      if (sub === 'state') {
-        const tree = ctx.paneTrees.get(ctx.state.activeTabId);
-        const paneCount = tree ? ctx.collectLeaves(tree).length : 1;
-        terminal.writeln(C + 'Visible:   ' + N + (ctx.state.visible ? G + 'yes' + N : R + 'no' + N));
-        terminal.writeln(C + 'Pinned:    ' + N + (ctx.state.pinned ? G + 'yes' + N : D + 'no' + N));
-        terminal.writeln(C + 'Tabs:      ' + N + Y + ctx.state.tabs.length + N);
-        terminal.writeln(C + 'Panes:     ' + N + Y + paneCount + N);
-        terminal.writeln(C + 'Active tab:' + N + ' ' + Y + ctx.state.activeTabId + N);
-        terminal.writeln(C + 'Version:   ' + N + '0.1.0');
-        return;
-      }
-
-      // ── ls / list (tabs & panes) ──
-      if (sub === 'ls' || sub === 'list') {
-        ctx.state.tabs.forEach((t, i) => {
-          const tree = ctx.paneTrees.get(t.id);
-          const panes = tree ? ctx.collectLeaves(tree) : [];
-          const active = t.id === ctx.state.activeTabId;
-          const marker = active ? G + ' *' + N : '  ';
-          terminal.writeln(marker + C + ' Tab ' + Y + '#' + t.id + N + '  ' + W + t.title + N + D + '  (' + panes.length + (panes.length === 1 ? ' pane' : ' panes') + ')' + N);
-          panes.forEach(pid => {
-            const isFocused = pid === paneId;
-            terminal.writeln('    ' + D + '\u2514 ' + N + (isFocused ? G + pid + ' (focused)' + N : D + pid + N));
-          });
-        });
-        return;
-      }
-
-      // ── toggle / show / hide ──
-      if (sub === 'toggle') {
-        ctx.state.visible = !ctx.state.visible;
-        terminal.writeln(G + 'Terminal ' + (ctx.state.visible ? 'shown' : 'hidden') + '.' + N);
-        if (!ctx.state.visible) setTimeout(() => { if (ctx.interactiveOpen) ctx.toggleInteractive(); }, 300);
-        return;
-      }
-      if (sub === 'show') {
-        ctx.state.visible = true;
-        terminal.writeln(G + 'Terminal shown.' + N);
-        return;
-      }
-      if (sub === 'hide') {
-        ctx.state.visible = false;
-        terminal.writeln(G + 'Terminal hidden.' + N + D + ' Press Option+Space to show.' + N);
-        setTimeout(() => { if (ctx.interactiveOpen) ctx.toggleInteractive(); }, 300);
-        return;
-      }
-
-      // ── new-tab [--title NAME] or positional ──
-      if (sub === 'new-tab') {
-        const title = flags.title || positional.join(' ') || '~';
-        const tab = ctx.addNewTab(title);
-        terminal.writeln(G + 'Created tab ' + N + W + '"' + title + '"' + N + D + ' (' + ctx.state.tabs.length + ' tabs open)' + N);
-        return;
-      }
-
-      // ── close-tab [--match ID] ──
-      if (sub === 'close-tab') {
-        if (ctx.state.tabs.length <= 1) {
-          terminal.writeln(Y + 'Cannot close the last tab.' + N);
-          return;
-        }
-        let tabId = ctx.state.activeTabId;
-        if (flags.match !== undefined) {
-          const id = parseInt(flags.match);
-          const found = ctx.state.tabs.find(t => t.id === id);
-          if (!found) { terminal.writeln(R + 'No tab matching id ' + flags.match + N); return; }
-          tabId = id;
-        } else if (positional[0] !== undefined) {
-          const id = parseInt(positional[0]);
-          const found = ctx.state.tabs.find(t => t.id === id);
-          if (!found) { terminal.writeln(R + 'No tab matching id ' + positional[0] + N); return; }
-          tabId = id;
-        }
-        const tab = ctx.state.tabs.find(t => t.id === tabId);
-        const name = tab ? tab.title : tabId;
-        ctx.closeTab(tabId);
-        terminal.writeln(G + 'Closed tab ' + N + W + '"' + name + '"' + N + D + '. ' + ctx.state.tabs.length + ' tab' + (ctx.state.tabs.length === 1 ? '' : 's') + ' remaining.' + N);
-        return;
-      }
-
-      // ── focus-tab --match ID ──
-      if (sub === 'focus-tab') {
-        const id = parseInt(flags.match || positional[0]);
-        if (isNaN(id)) { terminal.writeln(R + 'Usage: macuake focus-tab --match <id>' + N); return; }
-        const found = ctx.state.tabs.find(t => t.id === id);
-        if (!found) { terminal.writeln(R + 'No tab matching id ' + id + N); return; }
-        ctx.state.activeTabId = id;
-        ctx.renderTabs();
-        if (ctx.renderPanes) ctx.renderPanes();
-        terminal.writeln(G + 'Focused tab ' + N + W + '"' + found.title + '"' + N);
-        return;
-      }
-
-      // ── split [--horizontal | --vertical | h | v] ──
-      if (sub === 'split') {
-        let dir = 'h';
-        if (flags.vertical || positional[0] === 'v' || positional[0] === 'vertical') dir = 'v';
-        // --horizontal is default
-        const newId = ctx.splitPane(paneId, dir);
-        if (newId) {
-          const dirName = dir === 'h' ? 'horizontal' : 'vertical';
-          const tree = ctx.paneTrees.get(ctx.state.activeTabId);
-          const count = tree ? ctx.collectLeaves(tree).length : 1;
-          terminal.writeln(G + 'Split pane ' + dirName + 'ly.' + N + D + ' ' + count + ' panes in tab.' + N);
-        }
-        return;
-      }
-
-      // ── close-pane ──
-      if (sub === 'close-pane') {
-        const tree = ctx.paneTrees.get(ctx.state.activeTabId);
-        if (tree && tree.type !== 'leaf') {
-          ctx.closePane(paneId);
-          const newTree = ctx.paneTrees.get(ctx.state.activeTabId);
-          const count = newTree ? ctx.collectLeaves(newTree).length : 1;
-          terminal.writeln(G + 'Closed pane.' + N + D + ' ' + count + ' pane' + (count === 1 ? '' : 's') + ' remaining.' + N);
-        } else {
-          terminal.writeln(Y + 'Only one pane. Use ' + W + 'macuake close-tab' + N + Y + ' to close the tab.' + N);
-        }
-        return;
-      }
-
-      // ── launch <cmd> (execute command) ──
-      if (sub === 'launch' || sub === 'execute') {
-        const execCmd = (flags.command || positional.join(' ')) || '';
-        if (!execCmd) { terminal.writeln(R + 'Usage: macuake launch <command>' + N); return; }
-        terminal.writeln(G + 'Running: ' + N + W + execCmd + N);
-        return;
-      }
-
-      // ── send-text <text> ──
-      if (sub === 'send-text' || sub === 'paste') {
-        const text = positional.join(' ');
-        if (!text) { terminal.writeln(R + 'Usage: macuake send-text <text>' + N); return; }
-        terminal.writeln(G + 'Sent ' + N + Y + text.length + N + G + ' chars.' + N);
-        return;
-      }
-
-      // ── send-key <key> (control char) ──
-      if (sub === 'send-key' || sub === 'control-char') {
-        const ch = (positional[0] || '').toLowerCase();
-        if (!ch) { terminal.writeln(R + 'Usage: macuake send-key <key>' + N + D + '  Valid: ' + self.validControlChars.join(', ') + N); return; }
-        if (self.validControlChars.includes(ch)) {
-          terminal.writeln(G + 'Sent ' + N + W + 'Ctrl+' + ch.toUpperCase() + N);
-        } else {
-          terminal.writeln(R + 'Invalid key: ' + ch + N + D + '. Valid: ' + self.validControlChars.join(', ') + N);
-        }
-        return;
-      }
-
-      // ── get-text [--lines N] (read terminal) ──
-      if (sub === 'get-text' || sub === 'read') {
-        const n = parseInt(flags.lines || positional[0]) || 5;
-        terminal.writeln(D + 'Reading last ' + n + ' lines from active pane:' + N);
-        self.readLines.slice(0, n).forEach(l => terminal.writeln('  ' + l));
-        return;
-      }
-
-      // ── pin / unpin ──
-      if (sub === 'pin') {
-        ctx.state.pinned = true;
-        ctx.pinBtn.classList.add('pinned');
-        if (ctx.interactiveOpen) ctx.backdrop.classList.remove('visible');
-        terminal.writeln(G + 'Pinned above all windows.' + N);
-        return;
-      }
-      if (sub === 'unpin') {
-        ctx.state.pinned = false;
-        ctx.pinBtn.classList.remove('pinned');
-        if (ctx.interactiveOpen) ctx.backdrop.classList.add('visible');
-        terminal.writeln(G + 'Unpinned.' + N);
-        return;
-      }
-
-      // ── resize [--width N] [--height N] [--opacity N] ──
-      if (sub === 'resize' || sub === 'set-appearance') {
-        const w = Math.min(100, Math.max(30, parseInt(flags.width || positional[0]) || 80));
-        const h = Math.min(90, Math.max(20, parseInt(flags.height || positional[1]) || 50));
-        terminal.writeln(G + 'Resized.' + N + '  Width: ' + Y + w + '%' + N + '  Height: ' + Y + h + '%' + N);
-        return;
-      }
-
-      // ── settings ──
-      if (sub === 'settings') {
-        terminal.writeln('');
-        terminal.writeln('  ' + W + 'Settings' + N);
-        terminal.writeln('  ' + D + '\u2500'.repeat(36) + N);
-        terminal.writeln('  ' + C + 'Hotkey           ' + N + 'Option+Space');
-        terminal.writeln('  ' + C + 'Width            ' + N + '80%');
-        terminal.writeln('  ' + C + 'Height           ' + N + '50%');
-        terminal.writeln('  ' + C + 'Opacity          ' + N + '1.0');
-        terminal.writeln('  ' + C + 'Pin on top       ' + N + (ctx.state.pinned ? G + 'Yes' + N : D + 'No' + N));
-        terminal.writeln('  ' + C + 'Display          ' + N + 'Follow cursor');
-        terminal.writeln('  ' + C + 'API access       ' + N + G + 'Enabled' + N);
-        terminal.writeln('  ' + C + 'Auto-update      ' + N + G + 'Enabled' + N);
-        terminal.writeln('  ' + C + 'Ghostty config   ' + N + '~/.config/ghostty/config');
-        return;
-      }
-
-      // ── clear ──
-      if (sub === 'clear') {
-        terminal.clear();
-        terminal.writeln(G + 'Buffer cleared.' + N);
-        return;
-      }
-
-      terminal.writeln(R + 'Unknown command: macuake ' + sub + N);
-      terminal.writeln(D + 'Run ' + W + 'help' + N + D + ' for available commands.' + N);
-      return;
-    }
-
     terminal.writeln(R + 'command not found: ' + cmd + N);
+    terminal.writeln(D + 'Type ' + W + 'help' + N + D + ' for what this demo can do.' + N);
   }
 };
