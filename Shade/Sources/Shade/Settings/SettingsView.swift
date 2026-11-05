@@ -213,39 +213,22 @@ struct SettingsView: View {
                 }
 
                 GroupBox("Size") {
-                    VStack(spacing: 8) {
-                        HStack {
-                            Text("Width:")
-                                .frame(width: 50, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(windowController.widthPercent) },
-                                    set: { windowController.setWidthPercent(Int($0)) }
-                                ),
-                                in: 30...100,
-                                step: 5
-                            )
-                            Text("\(windowController.widthPercent)%")
-                                .monospacedDigit()
-                                .frame(width: 36)
-                        }
-
-                        HStack {
-                            Text("Height:")
-                                .frame(width: 50, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(windowController.heightPercent) },
-                                    set: { windowController.setHeightPercent(Int($0)) }
-                                ),
-                                in: 20...100,
-                                step: 5
-                            )
-                            Text("\(windowController.heightPercent)%")
-                                .monospacedDigit()
-                                .frame(width: 36)
-                        }
+                    VStack(alignment: .leading, spacing: 8) {
+                        PercentField(
+                            label: "Width:",
+                            value: windowController.widthPercent,
+                            commit: windowController.setWidthPercent
+                        )
+                        PercentField(
+                            label: "Height:",
+                            value: windowController.heightPercent,
+                            commit: windowController.setHeightPercent
+                        )
+                        Text("Percent of the screen. Width 30–100%, height 20–100%.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                 }
 
@@ -355,5 +338,45 @@ struct SettingsView: View {
 
     private func screenID(for screen: NSScreen) -> Int {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0
+    }
+}
+
+/// A labeled number field for a screen percentage. Commits on Return or when
+/// focus leaves; `commit` clamps and returns the value applied, which the field shows.
+private struct PercentField: View {
+    let label: String
+    let value: Int
+    let commit: @MainActor (Int) -> Int
+
+    @State private var text: String = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .frame(width: 56, alignment: .leading)
+            TextField("", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 56)
+                .focused($focused)
+                .onSubmit(apply)
+                .onChange(of: focused) {
+                    if !focused { apply() }
+                }
+            Text("%")
+                .foregroundColor(.secondary)
+        }
+        .onAppear { text = String(value) }
+        .onChange(of: value) {
+            if !focused { text = String(value) }
+        }
+    }
+
+    private func apply() {
+        let digits = text.trimmingCharacters(in: CharacterSet(charactersIn: "%").union(.whitespaces))
+        // Show the clamped value, or restore the current one if the input isn't a number.
+        text = String(Int(digits).map(commit) ?? value)
     }
 }

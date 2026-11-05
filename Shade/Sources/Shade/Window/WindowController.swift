@@ -15,8 +15,8 @@ final class WindowController: ObservableObject {
     @Published var state: PanelState = .hidden
     @Published var isPinned: Bool = false
     @Published var displayID: Int = 0
-    @Published var widthPercent: Int = 75
-    @Published var heightPercent: Int = 50
+    @Published var widthPercent: Int = 80
+    @Published var heightPercent: Int = 80
     @Published var panelWidth: CGFloat = 0
 
     private var previousApp: NSRunningApplication?
@@ -36,8 +36,8 @@ final class WindowController: ObservableObject {
     private var lastScrollTime: Date = .distantPast
 
     // Persisted
-    @AppStorage("terminalWidthPercent") private var savedWidthPercent: Int = 75
-    @AppStorage("terminalHeightPercent") private var savedHeightPercent: Int = 50
+    @AppStorage("terminalWidthPercent") private var savedWidthPercent: Int = 80
+    @AppStorage("terminalHeightPercent") private var savedHeightPercent: Int = 80
     @AppStorage("selectedDisplayID") private var savedDisplayID: Int = 0
 
     // MARK: - Sizes
@@ -481,15 +481,21 @@ final class WindowController: ObservableObject {
         cachedWidth = terminalSize.width
     }
 
-    func setWidthPercent(_ percent: Int) {
+    /// Sets and saves the width, clamped to 30–100%. Returns the value applied.
+    @discardableResult
+    func setWidthPercent(_ percent: Int) -> Int {
         widthPercent = min(max(percent, 30), 100)
         savedWidthPercent = widthPercent
         cachedWidth = terminalSize.width
+        return widthPercent
     }
 
-    func setHeightPercent(_ percent: Int) {
+    /// Sets and saves the height, clamped to 20–100%. Returns the value applied.
+    @discardableResult
+    func setHeightPercent(_ percent: Int) -> Int {
         heightPercent = min(max(percent, 20), 100)
         savedHeightPercent = heightPercent
+        return heightPercent
     }
 
     func setDisplayID(_ id: Int) {
