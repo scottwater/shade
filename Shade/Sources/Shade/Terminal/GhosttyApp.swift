@@ -42,22 +42,13 @@ final class GhosttyApp: @unchecked Sendable {
         // Unset NO_COLOR so TUI apps render properly
         if getenv("NO_COLOR") != nil { unsetenv("NO_COLOR") }
 
-        // Ensure GHOSTTY_RESOURCES_DIR is set so Ghostty can find themes,
-        // shell integration, etc. When launched from a non-Ghostty context
-        // (e.g. Raycast, Spotlight, Finder) this env var won't be inherited.
-        if getenv("GHOSTTY_RESOURCES_DIR") == nil {
-            let candidates = [
-                "/Applications/Ghostty.app/Contents/Resources/ghostty",
-                "/opt/homebrew/share/ghostty",
-                "/usr/local/share/ghostty",
-            ]
-            for path in candidates {
-                if FileManager.default.fileExists(atPath: path + "/themes") {
-                    setenv("GHOSTTY_RESOURCES_DIR", path, 1)
-                    os_log(.info, log: log, "Set GHOSTTY_RESOURCES_DIR=%{public}s", path)
-                    break
-                }
-            }
+        if let path = Self.resourcesDirectory(
+            bundleResources: Bundle.main.resourceURL,
+            inherited: ProcessInfo.processInfo.environment["GHOSTTY_RESOURCES_DIR"],
+            fileExists: { FileManager.default.fileExists(atPath: $0) }
+        ) {
+            setenv("GHOSTTY_RESOURCES_DIR", path, 1)
+            os_log(.info, log: log, "Set GHOSTTY_RESOURCES_DIR=%{public}s", path)
         }
 
         let result = ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv)
@@ -156,6 +147,32 @@ final class GhosttyApp: @unchecked Sendable {
         ) { [weak self] _ in
             if let app = self?.app { ghostty_app_set_focus(app, false) }
         }
+    }
+
+    /// Where libghostty should find its resources (shell integration, themes), or nil to
+    /// leave GHOSTTY_RESOURCES_DIR as it is.
+    ///
+    /// The app bundle carries resources from the same Ghostty commit as the linked
+    /// libghostty (see scripts/build-install.sh), and they win over an inherited value:
+    /// another Ghostty's shell integration can call CLI actions this libghostty lacks
+    /// (Ghostty 1.4's zsh `ssh` wrapper runs `ghostty +ssh`). A bare `swift run` binary
+    /// has no bundled resources, so it falls back to an installed Ghostty.
+    static func resourcesDirectory(
+        bundleResources: URL?,
+        inherited: String?,
+        fileExists: (String) -> Bool
+    ) -> String? {
+        if let bundled = bundleResources?.appendingPathComponent("ghostty").path,
+           fileExists(bundled + "/shell-integration") {
+            return bundled
+        }
+        if let inherited, !inherited.isEmpty { return nil }
+        let installed = [
+            "/Applications/Ghostty.app/Contents/Resources/ghostty",
+            "/opt/homebrew/share/ghostty",
+            "/usr/local/share/ghostty",
+        ]
+        return installed.first { fileExists($0 + "/themes") }
     }
 
     // MARK: - Tick

@@ -110,6 +110,12 @@ When the submodule moves to a new Ghostty commit, pin its digest:
 
 Before you commit the printed line, check it against a source you trust, such as a digest the release's maintainer gives you out of band. The build isn't byte-for-byte reproducible, so a tarball you build yourself won't match. If you'd rather trust only your own build, use `build-ghostty.sh`, or publish your own release and pin its digest with `GHOSTTYKIT_REPO`. The digest pinned today, for Ghostty `332b2ae`, was recorded from upstream's release asset and wasn't independently verified.
 
+Also refresh the Ghostty resources Shade bundles, which must come from the same commit (see [`vendor/ghostty-resources`](vendor/ghostty-resources/README.md)). `build-install.sh` refuses to build when they don't match, and CI checks them:
+
+```bash
+./scripts/update-ghostty-resources.sh
+```
+
 ### App identity and settings
 
 Shade's bundle identifier is `com.scottw.shade`, so it never shares an identity, preferences or permissions with upstream macuake (`com.maquake.app`). Both can run side by side. Shade claims no socket or port.
@@ -135,6 +141,8 @@ Shade lives in the menu bar, with no Dock icon. Press `Option+Space` to toggle i
 ### Ghostty config
 
 Shade uses your Ghostty config (`~/.config/ghostty/config`). Open or reload it from Settings → Terminal Appearance.
+
+You don't need Ghostty installed. Shade bundles the shell integration, `xterm-ghostty` terminfo and themes from the Ghostty version it's built on, and uses them even when Ghostty.app is present, because a different Ghostty's shell integration can call commands this one doesn't have. Shells also get a `ghostty` command that runs CLI actions such as `ghostty +list-themes`.
 
 ## Architecture
 

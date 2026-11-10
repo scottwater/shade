@@ -65,7 +65,7 @@ struct SettingsView: View {
                         }
                         HStack {
                             Toggle("Always confirm before quitting", isOn: $confirmOnQuit)
-                                .help("Shade always asks before closing or quitting a busy session. A session counts as busy unless Ghostty can tell its shell is idle at a prompt, which needs Ghostty's shell integration; without it, every live shell counts as busy. Shell integration loads when Shade finds Ghostty's resources (Ghostty.app in /Applications, a Homebrew install, or GHOSTTY_RESOURCES_DIR). Turn this on to be asked even when every shell is idle.")
+                                .help("Shade always asks before closing or quitting a busy session. A session counts as busy unless Ghostty can tell its shell is idle at a prompt, which needs Ghostty's shell integration; without it, every live shell counts as busy. Shade includes Ghostty's shell integration, so it loads for supported shells unless your Ghostty config turns it off. Turn this on to be asked even when every shell is idle.")
                             Spacer()
                         }
                         HStack {

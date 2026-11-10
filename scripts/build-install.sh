@@ -94,7 +94,7 @@ INSTALL_PATH="/Applications/$APP_NAME.app"
 
 # --- Prerequisites -----------------------------------------------------------
 
-for tool in xcrun swift codesign install_name_tool otool lipo plutil ditto; do
+for tool in xcrun swift codesign install_name_tool otool lipo plutil ditto tic curl shasum tar; do
     command -v "$tool" >/dev/null 2>&1 \
         || die "'$tool' not found. Install Xcode from the App Store or developer.apple.com."
 done
@@ -122,6 +122,47 @@ for arch in "${ARCHS[@]}"; do
 Rebuild it with ./scripts/build-ghostty.sh --universal, or build for an architecture it has." ;;
     esac
 done
+
+# Ghostty resources (shell integration, terminfo, themes) must come from the
+# same Ghostty commit as GhosttyKit, or the shell integration may call CLI
+# actions this libghostty doesn't have.
+GHOSTTY_RES="$PROJECT_ROOT/vendor/ghostty-resources"
+read -r _ _ GHOSTTY_PINNED _ <<<"$(git -C "$PROJECT_ROOT" ls-tree HEAD vendor/ghostty 2>/dev/null || true)"
+GHOSTTY_RES_COMMIT="$(cat "$GHOSTTY_RES/GHOSTTY_COMMIT" 2>/dev/null || true)"
+if [ -z "${GHOSTTY_PINNED:-}" ]; then
+    echo "    warning: can't read the pinned vendor/ghostty commit; not checking vendor/ghostty-resources against it"
+elif [ "$GHOSTTY_RES_COMMIT" != "$GHOSTTY_PINNED" ]; then
+    die "vendor/ghostty-resources is from Ghostty ${GHOSTTY_RES_COMMIT:-(unknown)}, but vendor/ghostty pins $GHOSTTY_PINNED.
+Refresh it with: ./scripts/update-ghostty-resources.sh"
+fi
+
+# Themes are a separate download, verified against the digest in themes.lock
+# and cached under .build so later builds work offline.
+read -r THEMES_DIGEST THEMES_URL <"$GHOSTTY_RES/themes.lock" \
+    || die "can't read vendor/ghostty-resources/themes.lock"
+THEMES_TARBALL="$PROJECT_ROOT/.build/ghostty-themes/$THEMES_DIGEST.tgz"
+if [ ! -f "$THEMES_TARBALL" ] \
+    || [ "$(shasum -a 256 "$THEMES_TARBALL" | awk '{ print $1 }')" != "$THEMES_DIGEST" ]; then
+    echo "==> Downloading Ghostty themes..."
+    mkdir -p "$(dirname "$THEMES_TARBALL")"
+    THEMES_PARTIAL="$THEMES_TARBALL.partial.$$"
+    curl -fsSL -o "$THEMES_PARTIAL" "$THEMES_URL" \
+        || { rm -f "$THEMES_PARTIAL"; die "could not download $THEMES_URL"; }
+    THEMES_ACTUAL="$(shasum -a 256 "$THEMES_PARTIAL" | awk '{ print $1 }')"
+    if [ "$THEMES_ACTUAL" != "$THEMES_DIGEST" ]; then
+        rm -f "$THEMES_PARTIAL"
+        die "$THEMES_URL does not match the digest in vendor/ghostty-resources/themes.lock.
+    expected: $THEMES_DIGEST
+    got:      $THEMES_ACTUAL"
+    fi
+    mv "$THEMES_PARTIAL" "$THEMES_TARBALL"
+fi
+# Only plain files and directories under ghostty/, with no '..' components.
+if tar -tzf "$THEMES_TARBALL" | awk -F/ '$1 != "ghostty" { bad = 1 } END { exit !bad }' \
+    || tar -tzf "$THEMES_TARBALL" | grep -E '(^|/)\.\.(/|$)' >/dev/null \
+    || tar -tvzf "$THEMES_TARBALL" | grep -Ev '^[-d]' >/dev/null; then
+    die "$THEMES_TARBALL has entries other than plain files under ghostty/; refusing to extract it."
+fi
 
 # Signing mode, decided up front so the log says what kind of app this is.
 if [ -n "${SIGNING_IDENTITY:-}" ]; then
@@ -181,6 +222,27 @@ set_plist CFBundleExecutable string "$APP_NAME"
 set_plist CFBundlePackageType string APPL
 
 cp "$RESOURCES_SRC/shade.icns" "$APP_BUNDLE/Contents/Resources/"
+
+# Ghostty's resources, laid out as in Ghostty.app. libghostty finds them from
+# the terminfo database next to them and sets TERM, TERMINFO and
+# GHOSTTY_RESOURCES_DIR for each shell. GHOSTTY_BIN_DIR is Contents/MacOS, and
+# the shell integration runs "$GHOSTTY_BIN_DIR/ghostty" for CLI actions, so
+# that name links to Shade's binary, which runs them (see ShadeApp.main).
+GHOSTTY_RES_DEST="$APP_BUNDLE/Contents/Resources/ghostty"
+mkdir -p "$GHOSTTY_RES_DEST"
+ditto "$GHOSTTY_RES/shell-integration" "$GHOSTTY_RES_DEST/shell-integration"
+THEMES_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ghostty-themes.XXXXXX")"
+tar -xzf "$THEMES_TARBALL" -C "$THEMES_STAGE" || { rm -rf "$THEMES_STAGE"; die "could not extract $THEMES_TARBALL"; }
+ditto "$THEMES_STAGE/ghostty" "$GHOSTTY_RES_DEST/themes"
+rm -rf "$THEMES_STAGE"
+# tic warns that older versions may read the description as an alias, as it
+# does for Ghostty's own build, which also discards that output.
+tic -x -o "$APP_BUNDLE/Contents/Resources/terminfo" "$GHOSTTY_RES/ghostty.terminfo" 2>/dev/null \
+    || die "tic could not compile vendor/ghostty-resources/ghostty.terminfo"
+[ -f "$APP_BUNDLE/Contents/Resources/terminfo/78/xterm-ghostty" ] \
+    || die "compiled terminfo is missing 78/xterm-ghostty, which libghostty looks for"
+ln -s "$APP_NAME" "$APP_BUNDLE/Contents/MacOS/ghostty"
+echo "    resources: Ghostty $(cut -c1-12 "$GHOSTTY_RES/GHOSTTY_COMMIT") shell integration, terminfo, $(find "$GHOSTTY_RES_DEST/themes" -type f | wc -l | tr -d ' ') themes"
 
 for bundle in "$PRODUCTS_DIR"/*.bundle; do
     [ -d "$bundle" ] || continue

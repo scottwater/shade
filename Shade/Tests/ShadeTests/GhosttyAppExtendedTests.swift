@@ -180,6 +180,39 @@ struct GhosttyAppEnvironmentTests {
         }
     }
 
+    @Test func resourcesDirectory_prefersBundledOverInheritedAndInstalled() {
+        let bundle = URL(fileURLWithPath: "/Applications/Shade.app/Contents/Resources")
+        let dir = GhosttyApp.resourcesDirectory(
+            bundleResources: bundle,
+            inherited: "/Applications/Ghostty.app/Contents/Resources/ghostty",
+            fileExists: { _ in true }
+        )
+        #expect(dir == "/Applications/Shade.app/Contents/Resources/ghostty")
+    }
+
+    @Test func resourcesDirectory_keepsInheritedWithoutBundledResources() {
+        let dir = GhosttyApp.resourcesDirectory(
+            bundleResources: URL(fileURLWithPath: "/tmp/Shade/.build/debug"),
+            inherited: "/custom/ghostty",
+            fileExists: { !$0.hasPrefix("/tmp/") }
+        )
+        #expect(dir == nil)
+    }
+
+    @Test func resourcesDirectory_fallsBackToInstalledGhostty() {
+        let dir = GhosttyApp.resourcesDirectory(
+            bundleResources: nil,
+            inherited: nil,
+            fileExists: { $0 == "/opt/homebrew/share/ghostty/themes" }
+        )
+        #expect(dir == "/opt/homebrew/share/ghostty")
+    }
+
+    @Test func resourcesDirectory_nilWhenNothingFound() {
+        let dir = GhosttyApp.resourcesDirectory(bundleResources: nil, inherited: "", fileExists: { _ in false })
+        #expect(dir == nil)
+    }
+
     @Test func disableForTesting_flagWorks() {
         // The flag exists and is accessible
         #expect(GhosttyApp.disableForTesting == false)

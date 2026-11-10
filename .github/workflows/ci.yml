@@ -14,6 +14,9 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Check bundled Ghostty resources match the submodule
+        run: ./scripts/update-ghostty-resources.sh --check
+
       - name: Download pre-built GhosttyKit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

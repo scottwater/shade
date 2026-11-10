@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import KeyboardShortcuts
+import GhosttyKit
 
 @main
 struct ShadeApp: App {
@@ -17,6 +18,8 @@ struct ShadeApp: App {
     }
 
     static func main() {
+        runGhosttyCLIIfInvokedAsGhostty()
+
         // Prevent multiple instances
         let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
         if runningApps.count > 1 {
@@ -25,6 +28,32 @@ struct ShadeApp: App {
             exit(0)
         }
         ShadeApp.startApp()
+    }
+
+    /// Run a Ghostty CLI action (`ghostty +ssh-cache ...`) and exit, when this binary was
+    /// started through the bundle's Contents/MacOS/ghostty link. libghostty sets
+    /// GHOSTTY_BIN_DIR to Contents/MacOS, and Ghostty's shell integration runs
+    /// "$GHOSTTY_BIN_DIR/ghostty" for these actions, as it would inside Ghostty.app,
+    /// whose binary is named ghostty.
+    private static func runGhosttyCLIIfInvokedAsGhostty() {
+        let args = CommandLine.arguments
+        guard let invokedAs = args.first,
+              (invokedAs as NSString).lastPathComponent == "ghostty" else { return }
+
+        guard ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) == GHOSTTY_SUCCESS else {
+            let action = args.dropFirst().first ?? ""
+            FileHandle.standardError.write(Data("ghostty: Shade's Ghostty can't run '\(action)'. Try ghostty +help.\n".utf8))
+            exit(1)
+        }
+        // Exits with the action's status when the arguments name one.
+        ghostty_cli_try_action()
+
+        FileHandle.standardError.write(Data("""
+            This is Shade's built-in Ghostty, used by shell integration. It only runs CLI \
+            actions, such as ghostty +list-themes or ghostty +show-config. See ghostty +help.
+
+            """.utf8))
+        exit(1)
     }
 
     /// Launch the standard SwiftUI app lifecycle.
