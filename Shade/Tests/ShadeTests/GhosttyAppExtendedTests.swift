@@ -213,6 +213,10 @@ struct GhosttyAppEnvironmentTests {
         #expect(dir == nil)
     }
 
+    @Test func configDefaults_enableSSHEnv() {
+        #expect(GhosttyApp.configDefaults.contains("shell-integration-features = ssh-env"))
+    }
+
     @Test func disableForTesting_flagWorks() {
         // The flag exists and is accessible
         #expect(GhosttyApp.disableForTesting == false)

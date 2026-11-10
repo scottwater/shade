@@ -144,6 +144,8 @@ Shade uses your Ghostty config (`~/.config/ghostty/config`). Open or reload it f
 
 You don't need Ghostty installed. Shade bundles the shell integration, `xterm-ghostty` terminfo and themes from the Ghostty version it's built on, and uses them even when Ghostty.app is present, because a different Ghostty's shell integration can call commands this one doesn't have. Shells also get a `ghostty` command that runs CLI actions such as `ghostty +list-themes`.
 
+Shade turns on Ghostty's `ssh-env` shell integration feature by default, so `ssh` connects with `TERM=xterm-256color` and remote hosts without Ghostty's terminfo still work. A `shell-integration-features` line in your config replaces that default.
+
 ## Architecture
 
 ```

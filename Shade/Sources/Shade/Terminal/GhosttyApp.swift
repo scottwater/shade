@@ -286,10 +286,16 @@ final class GhosttyApp: @unchecked Sendable {
     /// Settings Shade layers under the user's Ghostty config. Ghostty's own 2pt padding
     /// puts text against the panel's edges and rounded corners. The user's config loads
     /// afterwards, so any of these keys set there wins.
+    ///
+    /// Shells get TERM=xterm-ghostty from the bundled terminfo, which most remote hosts
+    /// don't have. Adding ssh-env to Ghostty's default features makes the `ssh` wrapper
+    /// connect with xterm-256color instead. A shell-integration-features line in the
+    /// user's config replaces this whole value, not just the flags it names.
     static let configDefaults = """
         window-padding-x = 10
         window-padding-y = 6
         window-padding-balance = true
+        shell-integration-features = ssh-env
 
         """
 
