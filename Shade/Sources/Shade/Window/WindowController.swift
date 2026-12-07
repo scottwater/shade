@@ -13,20 +13,33 @@ final class WindowController: ObservableObject {
     let tabManager: TabManager
 
     @Published var state: PanelState = .hidden
-    @Published var isPinned: Bool = false
+    @Published var isPinned: Bool = false {
+        didSet {
+            guard isPinned != oldValue else { return }
+            updateClickMonitor()
+        }
+    }
     @Published var displayID: Int = 0
     @Published var widthPercent: Int = 80
     @Published var heightPercent: Int = 80
     @Published var panelWidth: CGFloat = 0
 
     private var previousApp: NSRunningApplication?
+    private var becomeKeyObserver: Any?
     private var resignObserver: Any?
+    private var occlusionObserver: Any?
     private var appSwitchObserver: Any?
     private var screenObserver: Any?
     private var keyMonitor: Any?
     private var clickMonitor: Any?
     private var middleClickMonitor: Any?
     private var scrollMonitor: Any?
+    private var hideWorkItem: DispatchWorkItem?
+    private var isShowingTransition: Bool = false
+    private var isPanelOccludedBySystem: Bool = false
+
+    /// Whether the global outside-click monitor is currently installed (only while visible and unpinned).
+    var hasActiveClickMonitor: Bool { clickMonitor != nil }
 
     // Debounce: ignore resign/appSwitch hide triggers briefly after show()
     private var showTimestamp: Date = .distantPast
@@ -71,22 +84,32 @@ final class WindowController: ObservableObject {
         setupContentView()
         setupObservers()
         setupKeyMonitor()
-        setupClickMonitor()
         setupMiddleClickMonitor()
         setupScrollMonitor()
         tabManager.closeConfirmer = { [weak self] request, completion in
             guard let self else { return completion(false) }
             self.presentCloseConfirmation(request, completion: completion)
         }
+        tabManager.onSurfaceStateInvalidated = { [weak self] in
+            self?.syncSurfaceStates()
+        }
 
-        // Panel is always visible at top of screen — SwiftUI content animates inside
+        // Start ordered out so a hidden panel does not sit in WindowServer, trigger
+        // Accessibility hit-tests, or keep terminal IOSurfaces active.
         repositionPanel()
         panel.ignoresMouseEvents = true
-        panel.orderFrontRegardless()
+        syncSurfaceStates()
     }
 
     deinit {
+        hideWorkItem?.cancel()
+        if let obs = becomeKeyObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
         if let obs = resignObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = occlusionObserver {
             NotificationCenter.default.removeObserver(obs)
         }
         if let obs = appSwitchObserver {
@@ -135,13 +158,26 @@ final class WindowController: ObservableObject {
     // MARK: - Observers
 
     private func setupObservers() {
+        becomeKeyObserver = NotificationCenter.default.addObserver(
+            forName: .panelDidBecomeKey,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let shown = (self.state == .visible || self.isShowingTransition)
+                self.syncSurfaceStates(panelKey: shown)
+            }
+        }
+
         resignObserver = NotificationCenter.default.addObserver(
             forName: .panelDidResignKey,
             object: panel,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.syncSurfaceStates(panelKey: false)
                 guard Date().timeIntervalSince(self.showTimestamp) > 0.3 else { return }
                 // A sheet (such as a clipboard prompt) takes key from the panel; keep it open.
                 guard self.panel.attachedSheet == nil else { return }
@@ -151,19 +187,30 @@ final class WindowController: ObservableObject {
             }
         }
 
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isPanelOccludedBySystem = !self.panel.occlusionState.contains(.visible)
+                self.syncSurfaceStates()
+            }
+        }
+
         appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            guard let self else { return }
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                guard let self, self.state == .visible else { return }
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 guard Date().timeIntervalSince(self.showTimestamp) > 0.3 else { return }
-                if app.bundleIdentifier != Bundle.main.bundleIdentifier,
-                   self.state == .visible {
+                if app.bundleIdentifier != Bundle.main.bundleIdentifier {
                     if self.isPinned {
-                        // Pinned: stay visible but release keyboard focus
+                        // Pinned: stay visible but release keyboard focus (stops CVDisplayLink & cursor blink)
                         self.panel.resignKey()
                     } else if self.panel.attachedSheet == nil {
                         // A sheet is waiting on the user; switching away must not answer it.
@@ -178,9 +225,10 @@ final class WindowController: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                guard let self else { return }
                 self.repositionPanel()
+                self.syncSurfaceStates()
             }
         }
     }
@@ -324,15 +372,29 @@ final class WindowController: ObservableObject {
 
     // MARK: - Mouse Monitors
 
-    private func setupClickMonitor() {
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                // A click elsewhere is focus loss, so it leaves an open sheet alone.
-                if self.state == .visible && !self.isPinned && self.panel.attachedSheet == nil {
-                    self.hide()
+    /// Installs the global click monitor only while the panel is visible and unpinned,
+    /// so Shade never wakes on clicks in other apps while hidden or pinned.
+    private func updateClickMonitor() {
+        let needsMonitor = (state == .visible) && !isPinned
+        if needsMonitor {
+            guard clickMonitor == nil else { return }
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                guard let self else { return }
+                let handle = { @MainActor in
+                    // A click elsewhere is focus loss, so it leaves an open sheet alone.
+                    if self.state == .visible && !self.isPinned && self.panel.attachedSheet == nil {
+                        self.hide()
+                    }
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { handle() }
+                } else {
+                    DispatchQueue.main.async { handle() }
                 }
             }
+        } else if let monitor = clickMonitor {
+            NSEvent.removeMonitor(monitor)
+            clickMonitor = nil
         }
     }
 
@@ -392,6 +454,43 @@ final class WindowController: ObservableObject {
         }
     }
 
+    // MARK: - Surface visibility & focus synchronization
+
+    /// Synchronizes Ghostty surface occlusion, focus, and view visibility across every tab/pane.
+    /// Hidden or inactive surfaces are marked occluded and unfocused so libghostty stops their
+    /// CVDisplayLink and cursor-blink timers and avoids allocating/dirtying unused IOSurfaces.
+    func syncSurfaceStates(
+        panelVisible overrideVisible: Bool? = nil,
+        panelKey overrideKey: Bool? = nil
+    ) {
+        let isPanelShown = overrideVisible ?? (state == .visible || isShowingTransition)
+        let isPanelVisiblyOnScreen = isPanelShown && !isPanelOccludedBySystem
+        let isPanelKey = overrideKey ?? (isPanelShown && panel.isKeyWindow)
+        let activeTabID = tabManager.activeTab?.id
+        let panelOrderedOut = !isPanelShown && !panel.isVisible
+        let displayID = resolvedScreen.displayID
+
+        for tab in tabManager.tabs {
+            guard let pm = tab.paneManager else { continue }
+            let isActiveTab = (tab.id == activeTabID)
+            let focusedPaneID = pm.focusedPaneID
+
+            pm.rootPane.forEachLeaf { paneID, backend in
+                let visible = isPanelVisiblyOnScreen && isActiveTab
+                let focused = visible && isPanelKey && (paneID == focusedPaneID)
+                // Keep the active tab's view visible during the hide slide-out animation;
+                // hide inactive tabs always and hide every view once the panel is ordered out.
+                let viewHidden = !isActiveTab || panelOrderedOut
+                backend.setViewHidden(viewHidden)
+                backend.setVisible(visible)
+                backend.setFocused(focused)
+                if visible, displayID != 0, let ghostty = backend as? GhosttyBackend {
+                    ghostty.updateDisplayID(displayID)
+                }
+            }
+        }
+    }
+
     // MARK: - Toggle (SwiftUI animation driven by state change)
 
     func toggle() {
@@ -400,14 +499,21 @@ final class WindowController: ObservableObject {
     }
 
     func show() {
-        guard state == .hidden else { return }
+        guard state == .hidden, !isShowingTransition else { return }
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
+        isShowingTransition = true
         showTimestamp = Date()
+        isPanelOccludedBySystem = false
         previousApp = NSWorkspace.shared.frontmostApplication
 
         repositionPanel()
 
         // Fix width before animation so only height slides
         cachedWidth = terminalSize.width
+
+        // Unhide & wake the active tab's surface before ordering the panel in.
+        syncSurfaceStates(panelVisible: true, panelKey: true)
 
         panel.ignoresMouseEvents = false
         panel.makeKeyAndOrderFront(nil)
@@ -417,6 +523,7 @@ final class WindowController: ObservableObject {
         // picks up the new panel frame. Without this, switching monitors
         // shows content sized/centered for the previous screen.
         DispatchQueue.main.async { [self] in
+            isShowingTransition = false
             if UserDefaults.standard.bool(forKey: "disableAnimation") {
                 state = .visible
             } else {
@@ -425,9 +532,11 @@ final class WindowController: ObservableObject {
                 }
             }
 
+            updateClickMonitor()
             tabManager.focusTerminalInActiveTab()
             // Last, so a deferred clipboard prompt opens after focus has settled.
             panel.isPresented = true
+            syncSurfaceStates()
         }
 
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -435,6 +544,9 @@ final class WindowController: ObservableObject {
 
     func hide() {
         guard state == .visible else { return }
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
+        isShowingTransition = false
         // A sheet would stay attached to the slid-away panel where nobody can answer it,
         // and a pending quit would wait on it, so hiding answers every prompt: a close
         // prompt as cancelled and clipboard prompts as denied. Focus loss never gets here
@@ -451,15 +563,24 @@ final class WindowController: ObservableObject {
             }
         }
         panel.ignoresMouseEvents = true
+        updateClickMonitor()
+        // Immediately stop Ghostty CVDisplayLink & cursor-blink rendering while keeping
+        // the active tab's last frame visible for the slide-out animation.
+        syncSurfaceStates()
 
-        // After animation settles (or immediately) — activate previous app
+        // After animation settles (or immediately) — order panel out and activate previous app
         let delay = UserDefaults.standard.bool(forKey: "disableAnimation") ? 0.05 : 0.5
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        let work = DispatchWorkItem { [weak self] in
             guard let self, self.state == .hidden else { return }
+            self.hideWorkItem = nil
+            self.panel.orderOut(nil)
+            self.syncSurfaceStates()
             if let prev = self.previousApp, !prev.isTerminated {
                 prev.activate()
             }
         }
+        hideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: - Resize (percent-based, no animation to avoid jitter)

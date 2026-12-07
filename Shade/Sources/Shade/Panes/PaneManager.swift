@@ -12,6 +12,8 @@ final class PaneManager: ObservableObject {
     var onFocusedDirectoryChange: ((String) -> Void)?
     /// Called when the last pane is closed.
     var onLastPaneClosed: (() -> Void)?
+    /// Called when the pane tree or focused pane changes so visibility/focus can be synced.
+    var onFocusOrStructureChange: (() -> Void)?
 
     init(directory: String? = nil) {
         let instance = TerminalInstance()
@@ -60,6 +62,7 @@ final class PaneManager: ObservableObject {
 
         rootPane = splitNode(rootPane, targetID: id, axis: axis, newBackend: newBackend, newPaneID: newPaneID, ratio: ratio)
         focusedPaneID = newPaneID
+        onFocusOrStructureChange?()
         return true
     }
 
@@ -85,6 +88,7 @@ final class PaneManager: ObservableObject {
             if !rootPane.leafIDs.contains(focusedPaneID) {
                 focusedPaneID = rootPane.leafIDs.first!
             }
+            onFocusOrStructureChange?()
             return true
         }
         return true
@@ -139,6 +143,7 @@ final class PaneManager: ObservableObject {
         case .previous:
             focusedPaneID = leaves[(currentIndex - 1 + leaves.count) % leaves.count]
         }
+        onFocusOrStructureChange?()
     }
 
     // MARK: - Callbacks

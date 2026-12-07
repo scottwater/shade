@@ -174,11 +174,10 @@ struct CornerResizeHandle: View {
         Color.clear
             .frame(width: 16, height: 16)
             .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active:
+            .onHover { hovering in
+                if hovering {
                     NSCursor.crosshair.push()
-                case .ended:
+                } else {
                     NSCursor.pop()
                 }
             }

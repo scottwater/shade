@@ -7,6 +7,11 @@ final class GhosttyTerminalView: NSView {
     private var trackingArea: NSTrackingArea?
     private var markedTextStorage = NSMutableAttributedString()
     private var keyTextAccumulator: [String]?
+    private var lastSurfaceWidthPx: UInt32 = 0
+    private var lastSurfaceHeightPx: UInt32 = 0
+    private var lastContentScaleX: Double = 0
+    private var lastContentScaleY: Double = 0
+    private var lastDisplayID: UInt32 = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -32,10 +37,16 @@ final class GhosttyTerminalView: NSView {
 
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
-        if result, let surface = backend?.surface {
-            ghostty_surface_set_focus(surface, true)
+        if result, let backend {
+            let shouldFocus: Bool
+            if let panel = window as? TerminalPanel {
+                shouldFocus = panel.isPresented && panel.isKeyWindow
+            } else {
+                shouldFocus = window?.isKeyWindow ?? true
+            }
+            backend.setFocused(shouldFocus)
             if let displayID = window?.screen?.displayID, displayID != 0 {
-                ghostty_surface_set_display_id(surface, displayID)
+                updateDisplayID(displayID)
             }
         }
         return result
@@ -43,8 +54,8 @@ final class GhosttyTerminalView: NSView {
 
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
-        if result, let surface = backend?.surface {
-            ghostty_surface_set_focus(surface, false)
+        if result {
+            backend?.setFocused(false)
         }
         return result
     }
@@ -64,11 +75,7 @@ final class GhosttyTerminalView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.contentsScale = window?.backingScaleFactor ?? 1.0
-        CATransaction.commit()
-        updateSurfaceSize()
+        updateSurfaceSize(force: true)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -79,23 +86,48 @@ final class GhosttyTerminalView: NSView {
         ghostty_surface_set_color_scheme(surface, GHOSTTY_COLOR_SCHEME_DARK)
     }
 
-    func updateSurfaceSize() {
+    func updateDisplayID(_ displayID: UInt32) {
+        guard displayID != 0, displayID != lastDisplayID, let surface = backend?.surface else { return }
+        lastDisplayID = displayID
+        ghostty_surface_set_display_id(surface, displayID)
+    }
+
+    func updateSurfaceSize(force: Bool = false) {
         guard let surface = backend?.surface else { return }
-        let backingSize = convertToBacking(NSRect(origin: .zero, size: bounds.size)).size
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let backingSize: NSSize
+        if window != nil {
+            backingSize = convertToBacking(NSRect(origin: .zero, size: bounds.size)).size
+        } else {
+            backingSize = NSSize(width: bounds.width * scale, height: bounds.height * scale)
+        }
         let wpx = UInt32(max(1, floor(backingSize.width)))
         let hpx = UInt32(max(1, floor(backingSize.height)))
 
-        let scale = window?.backingScaleFactor ?? 1.0
-        let xScale = bounds.width > 0 ? backingSize.width / bounds.width : scale
-        let yScale = bounds.height > 0 ? backingSize.height / bounds.height : scale
+        let xScale = bounds.width > 0 ? Double(backingSize.width / bounds.width) : Double(scale)
+        let yScale = bounds.height > 0 ? Double(backingSize.height / bounds.height) : Double(scale)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.contentsScale = scale
-        CATransaction.commit()
+        let scaleChanged = force || xScale != lastContentScaleX || yScale != lastContentScaleY
+        let sizeChanged = force || wpx != lastSurfaceWidthPx || hpx != lastSurfaceHeightPx
 
-        ghostty_surface_set_content_scale(surface, xScale, yScale)
-        ghostty_surface_set_size(surface, wpx, hpx)
+        guard scaleChanged || sizeChanged else { return }
+
+        if scaleChanged {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.contentsScale = scale
+            CATransaction.commit()
+
+            lastContentScaleX = xScale
+            lastContentScaleY = yScale
+            ghostty_surface_set_content_scale(surface, xScale, yScale)
+        }
+
+        if sizeChanged {
+            lastSurfaceWidthPx = wpx
+            lastSurfaceHeightPx = hpx
+            ghostty_surface_set_size(surface, wpx, hpx)
+        }
     }
 
 

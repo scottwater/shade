@@ -60,6 +60,8 @@ final class DebugTerminalWindow {
             execName = "-" + (executable as NSString).lastPathComponent
         }
 
+        b.setVisible(true)
+        b.setFocused(true)
         if let cmd = command {
             // Run script directly as the process
             b.startProcess(executable: cmd, execName: (cmd as NSString).lastPathComponent, currentDirectory: nil)

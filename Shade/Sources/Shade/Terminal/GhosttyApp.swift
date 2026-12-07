@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyKit
+import os
 import os.log
 
 private let log = OSLog(subsystem: "com.scottw.shade", category: "GhosttyApp")
@@ -13,8 +14,8 @@ final class GhosttyApp: @unchecked Sendable {
     private(set) var config: ghostty_config_t?
     private var initialized = false
     /// Prevents wakeup_cb from flooding the main dispatch queue.
-    /// Set to true when a tick is already enqueued, cleared after tick runs.
-    private var tickPending = false
+    /// Accessed from Ghostty's background IO/renderer threads and the main thread.
+    private let tickPending = OSAllocatedUnfairLock(initialState: false)
 
     private init() {}
 
@@ -82,10 +83,14 @@ final class GhosttyApp: @unchecked Sendable {
         runtimeConfig.wakeup_cb = { _ in
             let app = GhosttyApp.shared
             // Coalesce: only enqueue one tick at a time
-            guard !app.tickPending else { return }
-            app.tickPending = true
+            let shouldDispatch = app.tickPending.withLock { pending -> Bool in
+                guard !pending else { return false }
+                pending = true
+                return true
+            }
+            guard shouldDispatch else { return }
             DispatchQueue.main.async {
-                app.tickPending = false
+                app.tickPending.withLock { $0 = false }
                 app.tick()
             }
         }
@@ -184,13 +189,17 @@ final class GhosttyApp: @unchecked Sendable {
 
     // MARK: - Clipboard
 
-    /// Registry of active backends for clipboard routing (protected by lock for thread safety)
+    private struct WeakBackend {
+        weak var value: GhosttyBackend?
+    }
+
+    /// Registry of active backends for config reload (weak references so closed tabs/panes can deallocate).
     private let backendsLock = NSLock()
-    private var _activeBackends: [ObjectIdentifier: GhosttyBackend] = [:]
+    private var _activeBackends: [ObjectIdentifier: WeakBackend] = [:]
 
     func registerBackend(_ backend: GhosttyBackend) {
         backendsLock.lock()
-        _activeBackends[ObjectIdentifier(backend)] = backend
+        _activeBackends[ObjectIdentifier(backend)] = WeakBackend(value: backend)
         backendsLock.unlock()
     }
 
@@ -200,11 +209,20 @@ final class GhosttyApp: @unchecked Sendable {
         backendsLock.unlock()
     }
 
-    private var activeBackends: [ObjectIdentifier: GhosttyBackend] {
+    var activeBackendCount: Int {
         backendsLock.lock()
-        let copy = _activeBackends
+        _activeBackends = _activeBackends.filter { $0.value.value != nil }
+        let count = _activeBackends.count
         backendsLock.unlock()
-        return copy
+        return count
+    }
+
+    private var activeBackends: [GhosttyBackend] {
+        backendsLock.lock()
+        _activeBackends = _activeBackends.filter { $0.value.value != nil }
+        let live = _activeBackends.values.compactMap(\.value)
+        backendsLock.unlock()
+        return live
     }
 
     /// The backend that owns a surface's userdata (see GhosttyBackend.startProcess).
@@ -335,18 +353,21 @@ final class GhosttyApp: @unchecked Sendable {
         ghostty_app_update_config(app, newConfig)
 
         // Update each surface with its own config clone and refresh
-        for backend in activeBackends.values {
+        let backends = activeBackends
+        for backend in backends {
             guard let surface = backend.surface else { continue }
             if let cloned = ghostty_config_clone(newConfig) {
                 ghostty_surface_update_config(surface, cloned)
                 ghostty_config_free(cloned)
             }
-            ghostty_surface_refresh(surface)
+            if backend.isSurfaceVisible {
+                ghostty_surface_refresh(surface)
+            }
         }
 
         ghostty_config_free(oldConfig)
         config = newConfig
-        os_log(.info, log: log, "Config reloaded (diagnostics: %d, surfaces: %d)", diagCount, activeBackends.count)
+        os_log(.info, log: log, "Config reloaded (diagnostics: %d, surfaces: %d)", diagCount, backends.count)
     }
 
     // MARK: - Config management
@@ -357,6 +378,7 @@ final class GhosttyApp: @unchecked Sendable {
             return NSString(string: "~/.config/ghostty/config").expandingTildeInPath
         }
         let s = ghostty_config_open_path()
+        defer { ghostty_string_free(s) }
         guard let ptr = s.ptr, s.len > 0 else {
             return NSString(string: "~/.config/ghostty/config").expandingTildeInPath
         }

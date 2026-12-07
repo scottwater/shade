@@ -19,6 +19,7 @@ struct TerminalContentView: NSViewRepresentable {
     }
 
     private func applyTheme(context: Context) {
+        guard !backend.managesOwnAppearance else { return }
         let key = ThemeKey(
             fontName: theme.fontName, fontSize: theme.fontSize,
             foreground: theme.foreground, background: theme.background,
@@ -133,11 +134,13 @@ final class TerminalInstance: NSObject, TerminalBackendDelegate {
     }
 
     func terminalTitleChanged(_ title: String) {
+        guard currentTitle != title else { return }
         currentTitle = title
         onTitleChange?(title)
     }
 
     func terminalDirectoryChanged(_ directory: String) {
+        guard currentDirectory != directory else { return }
         currentDirectory = directory
         onDirectoryChange?(directory)
     }

@@ -51,6 +51,10 @@ final class TabManager: ObservableObject {
     /// the answer. Used by the `requestClose…` methods in CloseConfirmation.swift.
     var closeConfirmer: ((CloseConfirmationRequest, @escaping (Bool) -> Void) -> Void)?
 
+    /// Called whenever active tab, tab list, or focused pane changes so the window controller
+    /// can synchronize Ghostty surface occlusion and focus states.
+    var onSurfaceStateInvalidated: (() -> Void)?
+
     /// Stack of directories from recently closed tabs (for ⌘⇧T reopen)
     private var closedTabDirectories: [String] = []
 
@@ -78,6 +82,12 @@ final class TabManager: ObservableObject {
         }
     }
 
+    deinit {
+        if let obs = splitObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
     func setOpacity(_ value: Double) {
         let clamped = min(max(value, 0.3), 1.0)
         theme.backgroundOpacity = clamped
@@ -93,6 +103,7 @@ final class TabManager: ObservableObject {
         // its index changes as tabs move or close, and a removed tab must not be written to.
         tab.paneManager?.onFocusedTitleChange = { [weak self] title in
             guard let self, let index = self.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+            guard self.tabs[index].title != title else { return }
             self.tabs[index].title = title
         }
 
@@ -101,9 +112,18 @@ final class TabManager: ObservableObject {
             self.closeTab(id: tabID)
         }
 
+        tab.paneManager?.onFocusOrStructureChange = { [weak self] in
+            guard let self else { return }
+            if self.activeTab?.id == tabID {
+                self.focusTerminalInActiveTab()
+            }
+            self.onSurfaceStateInvalidated?()
+        }
+
         tabs.append(tab)
         activeTabIndex = tabs.count - 1
         focusTerminalInActiveTab()
+        onSurfaceStateInvalidated?()
     }
 
     /// Denies every pane's open clipboard prompt, in every tab.
@@ -142,6 +162,7 @@ final class TabManager: ObservableObject {
             // Keep the same tab active after it shifts left.
             activeTabIndex -= 1
         }
+        onSurfaceStateInvalidated?()
     }
 
     func reopenClosedTab() {
@@ -191,6 +212,7 @@ final class TabManager: ObservableObject {
         let tab = Tab(kind: .settings, title: "Settings")
         tabs.append(tab)
         activeTabIndex = tabs.count - 1
+        onSurfaceStateInvalidated?()
     }
 
     func openHelp() {
@@ -205,6 +227,7 @@ final class TabManager: ObservableObject {
         let tab = Tab(kind: .help, title: "Help")
         tabs.append(tab)
         activeTabIndex = tabs.count - 1
+        onSurfaceStateInvalidated?()
     }
 
     func closeSpecialTabs() {
@@ -214,6 +237,7 @@ final class TabManager: ObservableObject {
         } else if activeTabIndex >= tabs.count {
             activeTabIndex = tabs.count - 1
         }
+        onSurfaceStateInvalidated?()
     }
 
     // MARK: - Tab Navigation
@@ -238,18 +262,21 @@ final class TabManager: ObservableObject {
         guard index >= 0, index < tabs.count else { return }
         activeTabIndex = index
         focusTerminalInActiveTab()
+        onSurfaceStateInvalidated?()
     }
 
     func selectNextTab() {
         guard tabs.count > 1 else { return }
         activeTabIndex = (activeTabIndex + 1) % tabs.count
         focusTerminalInActiveTab()
+        onSurfaceStateInvalidated?()
     }
 
     func selectPreviousTab() {
         guard tabs.count > 1 else { return }
         activeTabIndex = (activeTabIndex - 1 + tabs.count) % tabs.count
         focusTerminalInActiveTab()
+        onSurfaceStateInvalidated?()
     }
 
     /// Make the focused pane's terminal view the first responder so it receives keyboard input.

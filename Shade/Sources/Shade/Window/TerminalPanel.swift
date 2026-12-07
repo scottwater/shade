@@ -1,9 +1,8 @@
 import AppKit
 
 final class TerminalPanel: NSPanel {
-    /// Whether the panel is on screen for the user. Hiding slides the content away but leaves
-    /// the window ordered in, so `isVisible` stays true while the panel is hidden.
-    /// WindowController keeps this in step with its state.
+    /// Whether the panel is on screen for the user. WindowController keeps this in step
+    /// with its state, posting `.terminalPanelDidPresent` when shown so deferred prompts open.
     var isPresented = false {
         didSet {
             guard isPresented, !oldValue else { return }
@@ -62,6 +61,11 @@ final class TerminalPanel: NSPanel {
         super.sendEvent(event)
     }
 
+    override func becomeKey() {
+        super.becomeKey()
+        NotificationCenter.default.post(name: .panelDidBecomeKey, object: self)
+    }
+
     // Resign key when clicking outside
     override func resignKey() {
         super.resignKey()
@@ -71,6 +75,7 @@ final class TerminalPanel: NSPanel {
 }
 
 extension Notification.Name {
+    static let panelDidBecomeKey = Notification.Name("shade.panelDidBecomeKey")
     static let panelDidResignKey = Notification.Name("shade.panelDidResignKey")
     static let shadeSplitRequest = Notification.Name("shade.splitRequest")
     static let terminalPanelDidPresent = Notification.Name("shade.terminalPanelDidPresent")

@@ -68,6 +68,17 @@ indirect enum PaneNode: Identifiable {
         }
     }
 
+    /// Visits every leaf pane in order (left-to-right / top-to-bottom).
+    func forEachLeaf(_ body: (String, TerminalBackend) -> Void) {
+        switch self {
+        case .leaf(let id, let backend):
+            body(id, backend)
+        case .split(_, _, let first, let second, _):
+            first.forEachLeaf(body)
+            second.forEachLeaf(body)
+        }
+    }
+
     /// Terminate all backends in this subtree.
     func terminateAll() {
         switch self {

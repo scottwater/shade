@@ -13,8 +13,16 @@ final class GhosttyBackend: NSObject, TerminalBackend {
     private var retainedSelf: Unmanaged<GhosttyBackend>?
     weak var delegate: TerminalBackendDelegate?
 
+    /// Whether the Ghostty surface is currently unoccluded/visible to the user.
+    private(set) var isSurfaceVisible: Bool = false
+    /// Whether the Ghostty surface currently has keyboard focus (controls CVDisplayLink & cursor blink).
+    private(set) var isSurfaceFocused: Bool = false
+    /// Whether this surface has ever drawn while visible (avoids eager 60+ MB IOSurface allocation for hidden tabs).
+    private var hasRenderedVisible: Bool = false
+
     var view: NSView { containerView }
     var focusableView: NSView { surfaceView }
+    var managesOwnAppearance: Bool { true }
 
     override init() {
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -78,8 +86,19 @@ final class GhosttyBackend: NSObject, TerminalBackend {
             return nil
         }
 
+        newBackend.isSurfaceVisible = isSurfaceVisible
+        newBackend.isSurfaceFocused = false
+
+        if let displayID = (newBackend.surfaceView.window?.screen ?? surfaceView.window?.screen ?? NSScreen.main)?.displayID, displayID != 0 {
+            newBackend.updateDisplayID(displayID)
+        }
         ghostty_surface_set_color_scheme(newBackend.surface!, GHOSTTY_COLOR_SCHEME_DARK)
-        ghostty_surface_refresh(newBackend.surface!)
+        ghostty_surface_set_focus(newBackend.surface!, newBackend.isSurfaceFocused)
+        ghostty_surface_set_occlusion(newBackend.surface!, newBackend.isSurfaceVisible)
+        if newBackend.isSurfaceVisible {
+            newBackend.hasRenderedVisible = true
+            ghostty_surface_refresh(newBackend.surface!)
+        }
 
         os_log(.info, log: log, "Split surface created")
         return newBackend
@@ -144,38 +163,79 @@ final class GhosttyBackend: NSObject, TerminalBackend {
 
         guard let surface else {
             os_log(.error, log: log, "ghostty_surface_new returned nil")
+            retained.release()
+            retainedSelf = nil
             return
         }
 
         // Set display ID for CVDisplayLink
         if let displayID = (surfaceView.window?.screen ?? NSScreen.main)?.displayID, displayID != 0 {
-            ghostty_surface_set_display_id(surface, displayID)
+            surfaceView.updateDisplayID(displayID)
         }
 
-        // Set content scale
-        ghostty_surface_set_content_scale(surface, Double(scale), Double(scale))
-
-        // Set initial size in pixels
-        let backingSize = surfaceView.convertToBacking(
-            NSRect(origin: .zero, size: surfaceView.bounds.size)
-        ).size
-        let wpx = UInt32(max(1, floor(backingSize.width)))
-        let hpx = UInt32(max(1, floor(backingSize.height)))
-        ghostty_surface_set_size(surface, wpx, hpx)
+        // Set content scale & initial size in pixels (via cached helper)
+        surfaceView.updateSurfaceSize(force: true)
 
         // Set dark color scheme (Shade is always dark)
         ghostty_surface_set_color_scheme(surface, GHOSTTY_COLOR_SCHEME_DARK)
 
-        // Kick initial render
-        ghostty_surface_refresh(surface)
+        // Ghostty initializes every new surface as visible=true, focused=true and immediately
+        // starts a CVDisplayLink and cursor-blink timer. Sync immediately so hidden/background
+        // surfaces stay idle and don't eagerly allocate full-resolution IOSurfaces.
+        ghostty_surface_set_focus(surface, isSurfaceFocused)
+        ghostty_surface_set_occlusion(surface, isSurfaceVisible)
 
-        os_log(.info, log: log, "Surface created: %dx%d px", wpx, hpx)
+        if isSurfaceVisible {
+            hasRenderedVisible = true
+            ghostty_surface_refresh(surface)
+        }
+
+        os_log(.info, log: log, "Surface created (visible=%d, focused=%d)", isSurfaceVisible ? 1 : 0, isSurfaceFocused ? 1 : 0)
+    }
+
+    // MARK: - Visibility & focus
+
+    func setVisible(_ visible: Bool) {
+        let changed = (isSurfaceVisible != visible)
+        isSurfaceVisible = visible
+        guard let surface else { return }
+        if changed {
+            ghostty_surface_set_occlusion(surface, visible)
+        }
+        if visible && !hasRenderedVisible {
+            hasRenderedVisible = true
+            surfaceView.updateSurfaceSize(force: false)
+            ghostty_surface_refresh(surface)
+        }
+    }
+
+    func setFocused(_ focused: Bool) {
+        let changed = (isSurfaceFocused != focused)
+        isSurfaceFocused = focused
+        guard let surface, changed else { return }
+        ghostty_surface_set_focus(surface, focused)
+        if focused, let displayID = surfaceView.window?.screen?.displayID, displayID != 0 {
+            surfaceView.updateDisplayID(displayID)
+        }
+    }
+
+    func setViewHidden(_ hidden: Bool) {
+        if containerView.isHidden != hidden {
+            containerView.isHidden = hidden
+        }
+    }
+
+    func updateDisplayID(_ displayID: UInt32) {
+        surfaceView.updateDisplayID(displayID)
     }
 
     func terminate() {
         // Answer an open prompt while the surface can still release the request.
         // (A live surface keeps this backend retained, so close always comes through here.)
         denyPendingClipboardRequest()
+        GhosttyApp.shared.unregisterBackend(self)
+        // Release any retained IOSurface on the layer immediately.
+        surfaceView.layer?.contents = nil
         guard let s = surface else { return }
         surface = nil
         ghostty_surface_free(s)

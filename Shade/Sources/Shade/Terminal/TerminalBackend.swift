@@ -23,12 +23,20 @@ protocol TerminalBackend: AnyObject {
     func denyPendingClipboardRequest()
 
     // Styling
+    /// True when the backend manages its own fonts/colors (e.g. Ghostty config),
+    /// so SwiftUI does not need to compute or push `TerminalTheme` changes.
+    var managesOwnAppearance: Bool { get }
     func applyFont(_ font: NSFont)
     func applyColors(
         foreground: NSColor, background: NSColor,
         cursor: NSColor, selection: NSColor,
         ansiColors: [NSColor]
     )
+
+    // Visibility & focus (for GPU/display-link/cursor suspension when hidden or unfocused)
+    func setVisible(_ visible: Bool)
+    func setFocused(_ focused: Bool)
+    func setViewHidden(_ hidden: Bool)
 
     // Search
     func showFindBar()
@@ -49,6 +57,10 @@ extension TerminalBackend {
     func createSplitBackend() -> TerminalBackend? { nil }
     var needsConfirmQuit: Bool { false }
     func denyPendingClipboardRequest() {}
+    var managesOwnAppearance: Bool { false }
+    func setVisible(_ visible: Bool) {}
+    func setFocused(_ focused: Bool) {}
+    func setViewHidden(_ hidden: Bool) {}
 }
 
 protocol TerminalBackendDelegate: AnyObject {

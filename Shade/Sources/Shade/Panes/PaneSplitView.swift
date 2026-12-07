@@ -5,7 +5,7 @@ import AppKit
 struct PaneSplitView: View {
     private let explicitNode: PaneNode?
     @ObservedObject var paneManager: PaneManager
-    @ObservedObject var tabManager: TabManager
+    let tabManager: TabManager
     var theme: TerminalTheme
 
     /// Root init — reads paneManager.rootPane directly so ForEach cache doesn't stale it.
@@ -47,6 +47,7 @@ struct PaneSplitView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded {
                 paneManager.focusedPaneID = id
+                paneManager.onFocusOrStructureChange?()
                 tabManager.focusTerminalInActiveTab()
             })
             .contextMenu {
