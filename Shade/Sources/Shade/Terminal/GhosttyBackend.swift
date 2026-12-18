@@ -303,9 +303,41 @@ final class GhosttyBackend: NSObject, TerminalBackend {
             return true
         }
         guard let surface else { return false }
-        return action.withCString { ptr in
-            ghostty_surface_binding_action(surface, ptr, UInt(strlen(ptr)))
+        return copySelectionIfChanged {
+            action.withCString { ptr in
+                ghostty_surface_binding_action(surface, ptr, UInt(strlen(ptr)))
+            }
         }
+    }
+
+    /// Reads the currently highlighted text from this surface, or nil if nothing is selected.
+    func readSelection() -> String? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_selection(surface, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let ptr = text.text, text.text_len > 0 else { return nil }
+        let buf = UnsafeRawBufferPointer(start: ptr, count: Int(text.text_len))
+        return String(decoding: buf, as: UTF8.self)
+    }
+
+    /// Runs `body` and, if copy-on-select is enabled and the highlighted selection changed to
+    /// new non-empty text (for example via Ghostty's `adjust_selection` keyboard actions, which
+    /// Ghostty's own `copy-on-select` does not copy), copies that text to the clipboard.
+    @discardableResult
+    func copySelectionIfChanged<T>(around body: () -> T) -> T {
+        guard GhosttyApp.isCopyOnSelectEnabled(), surface != nil else {
+            return body()
+        }
+        let before = readSelection()
+        let result = body()
+        guard let after = readSelection(), !after.isEmpty, after != before else {
+            return result
+        }
+        if pasteboard.string(forType: .string) != after {
+            setClipboard(after)
+        }
+        return result
     }
 
     /// Send a key press event (bypasses bracketed paste mode).

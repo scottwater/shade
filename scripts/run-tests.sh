@@ -45,6 +45,7 @@ SUITES=(
     TabReorderingTests
     TabStatePersistenceTests
     CloseConfirmationTests
+    CopyOnSelectTests
     IdlePerformanceTests
     PinnedWindowVisibilityTests
     TabManagerTerminalIntegrationTests

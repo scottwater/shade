@@ -54,6 +54,7 @@ struct HelpView: View {
 
                     helpSection("Editing") {
                         shortcutRow("Copy / Paste", "⌘ C  /  ⌘ V")
+                        shortcutRow("Copy highlighted text", "auto (configurable in Settings)")
                         shortcutRow("Clear screen", "⌘ K")
                         shortcutRow("Find", "⌘ F")
                     }
@@ -144,9 +145,6 @@ struct HelpView: View {
     private static let ghosttyConfigSnippet = """
     # Option key works as Alt/Meta (for Alt+B, Alt+F word navigation)
     macos-option-as-alt = true
-
-    # Auto-copy selected text to system clipboard
-    copy-on-select = clipboard
 
     # Shell integration (terminal title, working directory tracking)
     shell-integration = detect

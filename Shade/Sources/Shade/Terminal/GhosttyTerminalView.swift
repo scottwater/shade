@@ -218,58 +218,60 @@ final class GhosttyTerminalView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard let surface = backend?.surface else { return }
+        guard let backend, let surface = backend.surface else { return }
 
-        // Path 1: Control and function keys (backspace, arrows, tab, escape, return, F-keys,
-        // Ctrl+letter). Bypass interpretKeyEvents to avoid NSBeep on rapid input.
-        if Self.keyRoute(for: event, hasMarkedText: hasMarkedText()) == .direct {
-            sendKeyDirect(surface: surface, event: event)
-            return
-        }
+        backend.copySelectionIfChanged {
+            // Path 1: Control and function keys (backspace, arrows, tab, escape, return, F-keys,
+            // Ctrl+letter). Bypass interpretKeyEvents to avoid NSBeep on rapid input.
+            if Self.keyRoute(for: event, hasMarkedText: hasMarkedText()) == .direct {
+                sendKeyDirect(surface: surface, event: event)
+                return
+            }
 
-        // Path 2: Everything else, including dead keys, goes to the input system for composition.
-        // Ghostty handles option-as-alt, ctrl sequences, etc. via its own config.
-        let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-        keyTextAccumulator = []
-        defer { keyTextAccumulator = nil }
-        let hadMarkedText = markedTextStorage.length > 0
+            // Path 2: Everything else, including dead keys, goes to the input system for composition.
+            // Ghostty handles option-as-alt, ctrl sequences, etc. via its own config.
+            let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
+            keyTextAccumulator = []
+            defer { keyTextAccumulator = nil }
+            let hadMarkedText = markedTextStorage.length > 0
 
-        let translationMods = ghostty_surface_key_translation_mods(surface, Self.modsFromEvent(event))
-        let translationEvent = Self.applyTranslationMods(event, translated: translationMods)
+            let translationMods = ghostty_surface_key_translation_mods(surface, Self.modsFromEvent(event))
+            let translationEvent = Self.applyTranslationMods(event, translated: translationMods)
 
-        interpretKeyEvents([translationEvent])
-        syncPreedit(clearIfNeeded: hadMarkedText)
+            interpretKeyEvents([translationEvent])
+            syncPreedit(clearIfNeeded: hadMarkedText)
 
-        var keyEvent = ghostty_input_key_s()
-        keyEvent.action = action
-        keyEvent.keycode = UInt32(event.keyCode)
-        keyEvent.mods = Self.modsFromEvent(event)
-        keyEvent.consumed_mods = Self.consumedMods(translationMods)
-        keyEvent.unshifted_codepoint = Self.unshiftedCodepoint(event)
-        keyEvent.composing = markedTextStorage.length > 0 || hadMarkedText
+            var keyEvent = ghostty_input_key_s()
+            keyEvent.action = action
+            keyEvent.keycode = UInt32(event.keyCode)
+            keyEvent.mods = Self.modsFromEvent(event)
+            keyEvent.consumed_mods = Self.consumedMods(translationMods)
+            keyEvent.unshifted_codepoint = Self.unshiftedCodepoint(event)
+            keyEvent.composing = markedTextStorage.length > 0 || hadMarkedText
 
-        let accumulated = keyTextAccumulator ?? []
-        if !accumulated.isEmpty {
-            keyEvent.composing = false
-            for text in accumulated {
-                if shouldSendText(text) {
-                    text.withCString { ptr in
-                        keyEvent.text = ptr
+            let accumulated = keyTextAccumulator ?? []
+            if !accumulated.isEmpty {
+                keyEvent.composing = false
+                for text in accumulated {
+                    if shouldSendText(text) {
+                        text.withCString { ptr in
+                            keyEvent.text = ptr
+                            _ = ghostty_surface_key(surface, keyEvent)
+                        }
+                    } else {
+                        keyEvent.text = nil
                         _ = ghostty_surface_key(surface, keyEvent)
                     }
-                } else {
-                    keyEvent.text = nil
+                }
+            } else if let text = textForKeyEvent(translationEvent), shouldSendText(text) {
+                text.withCString { ptr in
+                    keyEvent.text = ptr
                     _ = ghostty_surface_key(surface, keyEvent)
                 }
-            }
-        } else if let text = textForKeyEvent(translationEvent), shouldSendText(text) {
-            text.withCString { ptr in
-                keyEvent.text = ptr
+            } else {
+                keyEvent.text = nil
                 _ = ghostty_surface_key(surface, keyEvent)
             }
-        } else {
-            keyEvent.text = nil
-            _ = ghostty_surface_key(surface, keyEvent)
         }
     }
 
@@ -406,10 +408,7 @@ final class GhosttyTerminalView: NSView {
     }
 
     @objc private func contextSelectAll() {
-        guard let surface = backend?.surface else { return }
-        "select_all".withCString { ptr in
-            _ = ghostty_surface_binding_action(surface, ptr, UInt(10))
-        }
+        backend?.performBindingAction("select_all")
     }
 
     @objc private func contextSplitH() {

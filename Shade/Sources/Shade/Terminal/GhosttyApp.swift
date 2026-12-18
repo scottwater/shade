@@ -58,13 +58,10 @@ final class GhosttyApp: @unchecked Sendable {
             return
         }
 
-        guard let primaryConfig = ghostty_config_new() else {
+        guard let primaryConfig = buildConfig() else {
             os_log(.error, log: log, "ghostty_config_new returned nil")
             return
         }
-        loadShadeDefaults(into: primaryConfig)
-        ghostty_config_load_default_files(primaryConfig)
-        ghostty_config_finalize(primaryConfig)
 
         let diagnosticCount = ghostty_config_diagnostics_count(primaryConfig)
         if diagnosticCount > 0 {
@@ -126,7 +123,9 @@ final class GhosttyApp: @unchecked Sendable {
             // Retry with minimal config
             ghostty_config_free(primaryConfig)
             guard let fallbackConfig = ghostty_config_new() else { return }
+            let tempOverride = loadShadeOverrides(into: fallbackConfig)
             ghostty_config_finalize(fallbackConfig)
+            if let tempOverride { try? FileManager.default.removeItem(at: tempOverride) }
             if let created = ghostty_app_new(&runtimeConfig, fallbackConfig) {
                 self.app = created
                 self.config = fallbackConfig
@@ -317,28 +316,82 @@ final class GhosttyApp: @unchecked Sendable {
 
         """
 
-    /// Ghostty only loads config from files, so write the defaults to a temp file first.
-    private func loadShadeDefaults(into config: ghostty_config_t) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("shade-ghostty-defaults.conf")
-        do {
-            try Self.configDefaults.write(to: url, atomically: true, encoding: .utf8)
-            ghostty_config_load_file(config, url.path)
-        } catch {
-            os_log(.error, log: log, "Could not write Shade Ghostty defaults: %{public}s",
-                   error.localizedDescription)
+    /// UserDefaults key for automatically copying highlighted terminal text to the clipboard.
+    static let copyOnSelectKey = "copyOnSelect"
+
+    /// Default value for `copyOnSelect` when unset in UserDefaults.
+    static let copyOnSelectDefault = true
+
+    /// Whether highlighted terminal text is automatically copied to the system clipboard.
+    static func isCopyOnSelectEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        guard let value = defaults.object(forKey: copyOnSelectKey) as? Bool else {
+            return copyOnSelectDefault
         }
+        return value
+    }
+
+    /// Settings Shade layers above the user's Ghostty config so toggles in Shade's
+    /// Settings UI take effect regardless of what `~/.config/ghostty/config` specifies.
+    static func configOverrides(copyOnSelect: Bool) -> String {
+        let value = copyOnSelect ? "clipboard" : "false"
+        return "copy-on-select = \(value)\n"
+    }
+
+    /// Ghostty only loads config from files, so write a config snippet to a per-process temp file first.
+    @discardableResult
+    private static func loadConfigSnippet(_ contents: String, tag: String, into config: ghostty_config_t) -> URL? {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shade-\(pid)-ghostty-\(tag).conf")
+        do {
+            try contents.write(to: url, atomically: true, encoding: .utf8)
+            ghostty_config_load_file(config, url.path)
+            return url
+        } catch {
+            os_log(.error, log: log, "Could not write shade-ghostty-%{public}s.conf: %{public}s",
+                   tag, error.localizedDescription)
+            return nil
+        }
+    }
+
+    @discardableResult
+    private func loadShadeDefaults(into config: ghostty_config_t) -> URL? {
+        Self.loadConfigSnippet(Self.configDefaults, tag: "defaults", into: config)
+    }
+
+    @discardableResult
+    private func loadShadeOverrides(into config: ghostty_config_t, copyOnSelect: Bool? = nil) -> URL? {
+        Self.loadConfigSnippet(
+            Self.configOverrides(copyOnSelect: copyOnSelect ?? Self.isCopyOnSelectEnabled()),
+            tag: "overrides",
+            into: config
+        )
+    }
+
+    /// Builds a finalized Ghostty config layering Shade defaults < user config < Shade overrides.
+    /// Exposed internally so tests can substitute a hermetic user config file loader.
+    func buildConfig(
+        copyOnSelect: Bool? = nil,
+        loadUserFiles: (ghostty_config_t) -> Void = { ghostty_config_load_default_files($0) }
+    ) -> ghostty_config_t? {
+        guard let config = ghostty_config_new() else { return nil }
+        let tempDefaults = loadShadeDefaults(into: config)
+        loadUserFiles(config)
+        // Must stay after all user config loading (including any future
+        // ghostty_config_load_recursive_files call) so Shade's Settings toggles always win.
+        let tempOverrides = loadShadeOverrides(into: config, copyOnSelect: copyOnSelect)
+        ghostty_config_finalize(config)
+        if let tempDefaults { try? FileManager.default.removeItem(at: tempDefaults) }
+        if let tempOverrides { try? FileManager.default.removeItem(at: tempOverrides) }
+        return config
     }
 
     func reloadConfig() {
         guard let app, let oldConfig = config else { return }
-        guard let newConfig = ghostty_config_new() else {
+        guard let newConfig = buildConfig() else {
             os_log(.error, log: log, "reloadConfig: ghostty_config_new failed")
             return
         }
-        loadShadeDefaults(into: newConfig)
-        ghostty_config_load_default_files(newConfig)
-        ghostty_config_finalize(newConfig)
 
         let diagCount = ghostty_config_diagnostics_count(newConfig)
         if diagCount > 0 {
